@@ -182,6 +182,12 @@ unzip -tq "$IPA" >/dev/null
 IPA_LIST="$(unzip -l "$IPA")"
 grep -qF "Payload/$APP_NAME/$BIN_NAME" <<< "$IPA_LIST" || { echo "ERROR: ipa missing Payload/$APP_NAME/$BIN_NAME" >&2; exit 1; }
 
+UNITY_EDITOR_VER=""
+if [ -f "$APP/Data/globalgamemanagers" ]; then
+  UNITY_EDITOR_VER="$(LC_ALL=C grep -a -o -E '20[0-9]{2}\.[0-9]+\.[0-9]+f[0-9a-z]+' "$APP/Data/globalgamemanagers" | head -1 || true)"
+fi
+echo "unity_editor_from_globalgamemanagers=${UNITY_EDITOR_VER:-unknown}"
+
 APP_BYTES="$(du -sk "$APP" | awk '{print $1 * 1024}')"
 IPA_BYTES="$(stat -f%z "$IPA")"
 IPA_SHA="$(shasum -a 256 "$IPA" | awk '{print $1}')"
@@ -214,7 +220,7 @@ run_id: ${GITHUB_RUN_ID:-local}
 run_number: ${GITHUB_RUN_NUMBER:-local}
 source_repo: ${GITHUB_REPOSITORY:-unknown}
 source_sha: ${GITHUB_SHA:-unknown}
-unity_version: 2022.3.62f2
+unity_editor_from_project: ${UNITY_EDITOR_VER:-unknown} (extracted from Data/globalgamemanagers; this job only runs xcodebuild)
 device_target: iPhone 17 / iOS 27.2.1 (real-device test is done by the user, not by CI)
 EOF
 
