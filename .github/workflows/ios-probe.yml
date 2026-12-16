@@ -1,0 +1,93 @@
+name: ios-probe
+
+# 只读探针：确认 runner 可用性、Xcode/SDK/Metal 工具链、Unity 2022.3.62f2 官方发布元数据。
+# 不碰游戏资源、不需要 Unity 许可证、不产出构建物。
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: "runner 标签（xcode-27 / macos-15 / macos-14）"
+        required: true
+        default: "xcode-27"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 20
+    steps:
+      - name: Host facts
+        shell: bash
+        run: |
+          set -euo pipefail
+          sw_vers
+          uname -a
+          echo "arch=$(uname -m)"
+          echo "macos=$(sw_vers -productVersion) build=$(sw_vers -buildVersion)"
+          echo "ImageOS=${ImageOS:-unset} ImageVersion=${ImageVersion:-unset} RUNNER_ARCH=${RUNNER_ARCH:-unset}"
+          echo "cpu=$(sysctl -n machdep.cpu.brand_string 2>/dev/null || true)"
+          echo "mem_bytes=$(sysctl -n hw.memsize 2>/dev/null || echo 0)"
+          echo "ncpu=$(sysctl -n hw.ncpu 2>/dev/null || echo 0)"
+          df -h / "$RUNNER_TEMP" | sed 's/^/disk: /'
+
+      - name: Xcode toolchain
+        shell: bash
+        run: |
+          set -uo pipefail
+          echo "xcode-select: $(xcode-select -p)"
+          xcodebuild -version || true
+          echo "iPhoneOS SDK: $(xcrun --sdk iphoneos --show-sdk-version || true)"
+          echo "iPhoneOS SDK path: $(xcrun --sdk iphoneos --show-sdk-path || true)"
+          echo "clang: $(xcrun -sdk iphoneos clang --version | head -1 || true)"
+          echo "metal: $(xcrun -sdk iphoneos metal --version 2>&1 | head -1 || true)"
+          for X in /Applications/Xcode*.app; do
+            [ -d "$X" ] || continue
+            echo "== $X"
+            DEVELOPER_DIR="$X/Contents/Developer" xcodebuild -version 2>&1 | sed 's/^/   /' || true
+            DEVELOPER_DIR="$X/Contents/Developer" xcrun --sdk iphoneos --show-sdk-version 2>&1 | sed 's/^/   SDK /' || true
+          done
+
+      - name: Installed build tools
+        shell: bash
+        run: |
+          set -uo pipefail
+          command -v brew && brew --version | head -1 || echo "brew: absent"
+          command -v python3 && python3 --version || true
+          command -v node && node --version || true
+          command -v xcodegen || echo "xcodegen: absent"
+          ls -d "/Applications/Unity Hub.app" 2>/dev/null || echo "Unity Hub: absent"
+          ls -d /Applications/Unity/Hub/Editor/* 2>/dev/null || echo "Unity editors: none"
+
+      - name: Unity 2022.3.62f2 official release metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 \
+            "https://services.api.unity.com/unity/editor/release/v1/releases?version=2022.3.62f2&limit=1" \
+            -o "$RUNNER_TEMP/unity-release.json"
+          python3 - "$RUNNER_TEMP/unity-release.json" <<'PY'
+          import json, sys
+          d = json.load(open(sys.argv[1]))
+          print("total:", d.get("total"))
+          for r in d.get("results", []):
+              print("version:", r["version"], "revision:", r.get("shortRevision"),
+                    "date:", r.get("releaseDate"), "stream:", r.get("stream"))
+              for dl in r.get("downloads", []):
+                  if dl.get("platform") != "MAC_OS":
+                      continue
+                  print(" editor:", dl["platform"], dl["architecture"], dl["url"],
+                        "bytes=", dl.get("downloadSize", {}).get("value"))
+                  for m in dl.get("modules", []):
+                      if m.get("id") == "ios":
+                          print(" ios-module:", m["url"],
+                                "bytes=", m.get("downloadSize", {}).get("value"))
+          PY
+
+      - name: Summary
+        if: always()
+        shell: bash
+        run: |
+          echo "IOS-PROBE ${{ job.status }} runner=${{ inputs.runner }} host=${{ runner.os }}-${{ runner.arch }}"
