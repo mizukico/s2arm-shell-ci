@@ -117,7 +117,35 @@ jobs:
             echo "$ZIP_SHA256  project.zip" | shasum -a 256 -c -
           fi
           echo "project.zip bytes=$(stat -f%z project.zip) sha256=$(shasum -a 256 project.zip | awk '{print $1}')"
-          unzip -q project.zip -d project
+          # Extract with python3: handles both '/' and Windows '\\' entry separators and does not
+          # treat unzip's exit code 1 (warnings) as a failure.
+          python3 - "$PWD/project.zip" "$PWD/project" <<'PY'
+          import os, sys, zipfile
+          zpath, dest = sys.argv[1], sys.argv[2]
+          os.makedirs(dest, exist_ok=True)
+          with zipfile.ZipFile(zpath) as z:
+              count = 0
+              for info in z.infolist():
+                  name = info.filename.replace(chr(92), '/')
+                  if name.endswith('/'):
+                      continue
+                  parts = [p for p in name.split('/') if p not in ('', '.')]
+                  if any(p == '..' for p in parts):
+                      raise SystemExit('unsafe zip entry: ' + info.filename)
+                  out = os.path.join(dest, *parts)
+                  os.makedirs(os.path.dirname(out), exist_ok=True)
+                  with z.open(info) as src, open(out, 'wb') as dst:
+                      while True:
+                          chunk = src.read(1024 * 1024)
+                          if not chunk:
+                              break
+                          dst.write(chunk)
+                  mode = (info.external_attr >> 16) & 0o777
+                  if mode:
+                      os.chmod(out, mode)
+                  count += 1
+          print('extracted entries=%d' % count)
+          PY
           rm -f project.zip dl/*
 
       - name: Locate Xcode project
