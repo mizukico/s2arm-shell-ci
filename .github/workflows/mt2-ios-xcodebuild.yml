@@ -1,0 +1,215 @@
+name: mt2-ios-xcodebuild
+
+# B 线（当前采用的路线）：Windows 已授权 Unity 2022.3.62f2 + iOS Build Support 导出 Xcode 工程
+# → 公开仓（本仓分支，或本仓/公开仓的 Release zip/分卷资产）→ 本 workflow 在 macOS runner 上只跑 xcodebuild
+# → 无签名 arm64 IPA + .ipa.sha256 + build-info.txt → 本仓公开 Release（publish_release 默认 true）。
+#
+# 不需要任何额外 secret：同仓 checkout / Release 读写都用默认 github.token；公开仓资产用同一个 token 拉取。
+# 公开仓只放 Xcode 工程（最终产物源码）与 CI 必需文件；过程文档/证据留在 D:\MT2-WORK。
+on:
+  workflow_dispatch:
+    inputs:
+      xcode_source:
+        description: "Xcode 工程来源：release-asset（公开 Release zip/分卷，推荐，绕开单文件 100MB 限制）或 repo（同仓/公开仓分支 checkout）"
+        type: choice
+        options:
+          - release-asset
+          - repo
+        default: release-asset
+      xcode_repository:
+        description: "放 Xcode 工程的公开仓库（owner/repo）；留空 = 本仓"
+        required: false
+        default: ""
+      xcode_release_tag:
+        description: "[release-asset] 公开 Release tag（资产名匹配 xcode_asset_pattern，如 MT2Xcode-*.zip 或 *.zip.part001...）"
+        required: false
+        default: ""
+      xcode_asset_pattern:
+        description: "[release-asset] 资产文件名匹配"
+        required: false
+        default: "MT2Xcode-*.zip*"
+      xcode_zip_sha256:
+        description: "[release-asset] 可选：重组后 zip 的 sha256（提供则校验）"
+        required: false
+        default: ""
+      xcode_ref:
+        description: "[repo] 分支/commit（默认 mt2-ios）"
+        required: false
+        default: "mt2-ios"
+      xcode_project_subdir:
+        description: "含 *.xcodeproj 的子目录（留空 = 检出/解压根）"
+        required: false
+        default: ""
+      runner:
+        description: "macOS runner 标签（macos-15 优先；xcode-27 备选）"
+        required: true
+        default: "macos-15"
+      app_version:
+        description: "CFBundleShortVersionString（写进 IPA）"
+        required: true
+        default: "1.0.0"
+      build_number:
+        description: "CFBundleVersion；留空 = GitHub run_number"
+        required: false
+        default: ""
+      ios_deployment_target:
+        description: "IPHONEOS_DEPLOYMENT_TARGET 覆盖（目标设备仅 iPhone 17 / iOS 27.2.1）"
+        required: true
+        default: "17.0"
+      publish_release:
+        description: "成功后把无签名 IPA + .ipa.sha256 + build-info.txt 发到本仓公开 Release"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: mt2-ios-xcodebuild
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 180
+    env:
+      XCODE_REPO: ${{ inputs.xcode_repository || github.repository }}
+      XCODE_RELEASE_TAG: ${{ inputs.xcode_release_tag }}
+      XCODE_ASSET_PATTERN: ${{ inputs.xcode_asset_pattern }}
+    steps:
+      - name: Checkout helper repo (workflow + scripts)
+        uses: actions/checkout@v4
+        with:
+          path: ci
+
+      - name: Fetch Xcode project from repo
+        if: ${{ inputs.xcode_source == 'repo' }}
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.xcode_repository || github.repository }}
+          ref: ${{ inputs.xcode_ref }}
+          path: project
+          persist-credentials: false
+
+      - name: Download Xcode project asset(s) from Release
+        if: ${{ inputs.xcode_source == 'release-asset' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ZIP_SHA256: ${{ inputs.xcode_zip_sha256 }}
+        run: |
+          set -euo pipefail
+          if [ -z "$XCODE_RELEASE_TAG" ]; then echo "ERROR: xcode_release_tag is required for xcode_source=release-asset" >&2; exit 1; fi
+          mkdir -p dl project
+          gh release download "$XCODE_RELEASE_TAG" --repo "$XCODE_REPO" --pattern "$XCODE_ASSET_PATTERN" --dir dl --clobber
+          ls -la dl
+          shopt -s nullglob
+          parts=(dl/*.part[0-9][0-9][0-9])
+          if [ "${#parts[@]}" -gt 0 ]; then
+            echo "reassembling ${#parts[@]} parts"
+            cat "${parts[@]}" > project.zip
+          else
+            zips=(dl/*.zip)
+            if [ "${#zips[@]}" -ne 1 ]; then echo "ERROR: expected exactly one .zip asset (or .partNNN set), got ${#zips[@]}" >&2; ls -la dl; exit 1; fi
+            cp "${zips[0]}" project.zip
+          fi
+          if [ -n "${ZIP_SHA256:-}" ]; then
+            echo "$ZIP_SHA256  project.zip" | shasum -a 256 -c -
+          fi
+          echo "project.zip bytes=$(stat -f%z project.zip) sha256=$(shasum -a 256 project.zip | awk '{print $1}')"
+          unzip -q project.zip -d project
+          rm -f project.zip dl/*
+
+      - name: Locate Xcode project
+        shell: bash
+        env:
+          SUBDIR: ${{ inputs.xcode_project_subdir }}
+        run: |
+          set -euo pipefail
+          SEARCH="project/${SUBDIR}"
+          PROJ="$(find "$SEARCH" -maxdepth 5 -name 'Unity-iPhone.xcodeproj' -type d -print -quit)"
+          if [ -z "$PROJ" ]; then
+            PROJ="$(find "$SEARCH" -maxdepth 5 -name '*.xcodeproj' -type d -print -quit)"
+          fi
+          if [ -z "$PROJ" ]; then
+            echo "ERROR: no .xcodeproj under $SEARCH" >&2
+            find project -maxdepth 4 -type d | head -40 || true
+            exit 1
+          fi
+          echo "XCODE_DIR=$(cd "$(dirname "$PROJ")" && pwd)" >> "$GITHUB_ENV"
+          if [ -d project/.git ]; then
+            echo "XCODE_SOURCE_REF=repo:$(git -C project rev-parse HEAD)" >> "$GITHUB_ENV"
+          else
+            echo "XCODE_SOURCE_REF=release-asset:${XCODE_REPO}:$XCODE_RELEASE_TAG:$XCODE_ASSET_PATTERN" >> "$GITHUB_ENV"
+          fi
+          echo "found Xcode project: $PROJ"
+          echo "runner=$RUNNER_NAME image=${ImageOS:-?} ${ImageVersion:-?}"
+          xcodebuild -version
+          echo "iPhoneOS SDK: $(xcrun --sdk iphoneos --show-sdk-version)"
+          df -h / | sed 's/^/disk: /'
+
+      - name: Build unsigned IPA + sha256 + build-info
+        shell: bash
+        env:
+          APP_VERSION: ${{ inputs.app_version }}
+          BUILD_NUMBER: ${{ inputs.build_number || github.run_number }}
+          IOS_DEPLOYMENT_TARGET: ${{ inputs.ios_deployment_target }}
+        run: |
+          set -euo pipefail
+          echo "APP_VERSION=$APP_VERSION BUILD_NUMBER=$BUILD_NUMBER"
+          bash ci/ios/scripts/build_unsigned_ipa.sh \
+            "$XCODE_DIR" "$GITHUB_WORKSPACE/out" \
+            "$APP_VERSION" "$BUILD_NUMBER" "${XCODE_SOURCE_REF:-unknown}" "$IOS_DEPLOYMENT_TARGET"
+
+      - name: Upload unsigned IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mt2-ios-unsigned-b${{ inputs.build_number || github.run_number }}-a${{ github.run_attempt }}
+          path: |
+            out/*.ipa
+            out/*.ipa.sha256
+            out/build-info.txt
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload failure logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mt2-ios-failure-logs-b${{ inputs.build_number || github.run_number }}-a${{ github.run_attempt }}
+          path: |
+            out/*.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Publish unsigned IPA to public Release (this repo)
+        if: ${{ inputs.publish_release }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="mt2-ios-b${{ inputs.build_number || github.run_number }}-a${{ github.run_attempt }}"
+          gh release create "$TAG" out/*.ipa out/*.ipa.sha256 out/build-info.txt \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "MonsterTrain2 iOS unsigned $TAG" \
+            --notes-file out/build-info.txt
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,isDraft,assets
+
+      - name: Job summary
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "### MonsterTrain2 iOS unsigned build (B line: xcodebuild only)"
+            echo "- result: ${{ job.status }}"
+            echo "- runner: ${{ inputs.runner }}"
+            echo "- run_id: ${{ github.run_id }} attempt: ${{ github.run_attempt }}"
+            echo "- app_version: ${{ inputs.app_version }} build_number: ${{ inputs.build_number || github.run_number }}"
+            echo "- xcode_source: ${{ inputs.xcode_source }} repo: ${{ inputs.xcode_repository || github.repository }}"
+            if [ -f out/build-info.txt ]; then
+              echo '```'
+              cat out/build-info.txt
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
