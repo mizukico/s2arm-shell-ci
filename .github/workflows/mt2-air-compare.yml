@@ -1,0 +1,90 @@
+name: mt2-air-compare
+
+# 草稿（本地，待主 Bot GO 后才放入 .github/workflows/ 并推 main）：
+# 只读对照——下载公开 Release 上的 Unity-iOS MSL 小包（从导出 zip 的 Shader 资产抽出的
+# Metal 源码，不是 1.7GB 的 Xcode 工程），在 macOS 26 上用与 S2Arm 相同的 metal flag
+# 编译成 AIR，再用 metal-objdump -d 反汇编，输出 summary.tsv 与每文件 .air.txt。
+# 不写 Release、零 secret。
+on:
+  workflow_dispatch:
+    inputs:
+      msl_release_tag:
+        description: "放 Unity MSL zip 的公开 Release tag"
+        required: true
+        default: ""
+      msl_asset_pattern:
+        description: "资产文件名匹配（默认 MT2UnityMSL-*.zip）"
+        required: false
+        default: "MT2UnityMSL-*.zip"
+      runner:
+        description: "macOS runner 标签"
+        required: true
+        default: "macos-26"
+
+permissions:
+  contents: read
+
+jobs:
+  air:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download MSL zip
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.msl_release_tag }}
+          PATTERN: ${{ inputs.msl_asset_pattern }}
+        run: |
+          set -euo pipefail
+          if [ -z "${TAG:-}" ]; then echo "ERROR: msl_release_tag is required" >&2; exit 1; fi
+          mkdir -p dl payload/msl
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$PATTERN" --dir dl --clobber
+          ls -la dl
+          for z in dl/*.zip; do unzip -o -q "$z" -d payload/msl; done
+          echo "msl files: $(find payload/msl -name '*.msl' | wc -l)"
+          find payload/msl -name '*.msl' | head -20 || true
+
+      - name: Toolchain
+        shell: bash
+        run: |
+          set +e
+          xcodebuild -version | head -3
+          xcrun --find metal
+          xcrun --find metallib
+          xcrun --find metal-objdump
+          xcrun metal --version | head -3
+
+      - name: Compile MSL to AIR and disassemble
+        shell: bash
+        run: |
+          set +e
+          bash scripts/macos/compile-msl-air.sh payload/msl out
+          echo "summary rows: $(wc -l < out/summary.tsv)"
+          cat out/summary.tsv
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mt2-air-compare-${{ github.run_number }}-a${{ github.run_attempt }}
+          path: out/
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Step summary
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "### MT2 Unity-iOS MSL -> AIR compare"
+            echo "- runner: \`${{ inputs.runner }}\`"
+            echo "- release tag: \`${{ inputs.msl_release_tag }}\`"
+            echo "- run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            echo '```'
+            head -c 12000 out/summary.tsv 2>/dev/null || echo 'no summary'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
