@@ -1,4 +1,4 @@
-name: mt2-ios-xcodebuild
+﻿name: mt2-ios-xcodebuild
 
 # B 线（当前采用的路线）：Windows 已授权 Unity 2022.3.62f2 + iOS Build Support 导出 Xcode 工程
 # → 公开仓（本仓分支，或本仓/公开仓的 Release zip/分卷资产）→ 本 workflow 在 macOS runner 上只跑 xcodebuild
@@ -60,6 +60,11 @@ on:
         description: "成功后把无签名 IPA + .ipa.sha256 + build-info.txt 发到本仓公开 Release"
         type: boolean
         default: true
+
+      release_tag:
+        description: "可选：覆盖发布 Release tag（留空 = mt2-ios-b<build>-a<attempt> 默认）"
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -217,7 +222,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          TAG="mt2-ios-b${{ inputs.build_number || github.run_number }}-a${{ github.run_attempt }}"
+          TAG="${{ inputs.release_tag }}"
+          if [ -z "$TAG" ]; then TAG="mt2-ios-b${{ inputs.build_number || github.run_number }}-a${{ github.run_attempt }}"; fi
           gh release create "$TAG" out/*.ipa out/*.ipa.sha256 out/build-info.txt \
             --repo "$GITHUB_REPOSITORY" \
             --title "MonsterTrain2 iOS unsigned $TAG" \
@@ -241,3 +247,4 @@ jobs:
               echo '```'
             fi
           } >> "$GITHUB_STEP_SUMMARY"
+
