@@ -16,9 +16,7 @@ Checks (PASS/FAIL; exit 0 only if every check passes):
   * unsigned: no _CodeSignature/ and no embedded.mobileprovision
   * Data/level0..51 (52 files), globalgamemanagers, IL2CPP global-metadata.dat
     (contains IOSPlatformServices and MT2BootLog strings)
-  * no Windows-only PE DLLs / Steam/GDK/XInput/AWS files (Unity IL2CPP
-    "*.dll-resources.dat" managed embedded-resource data is NOT a Windows dep),
-    no x86_64 plugins
+  * no Windows-only PE DLLs / Steam/GDK/XInput/AWS files, no x86_64 plugins
   * Data/Raw/aa: iOS Addressables catalog — 95 bundle ids all on iOS platform,
     no StandaloneWindows64, 13 DLC addresses (DLC_1 6 + DLC_2 7, expected names),
     95 bundle files, DLC address tail matches the bundle directory,
@@ -209,19 +207,21 @@ def main():
     check("no_non_arm64_macho", not bad_arch, bad_arch if bad_arch else "macho_scanned=%d" % machos)
 
     # ---- no Windows-only deps ----
-    # Unity IL2CPP emits managed embedded resources as "<Assembly>.dll-resources.dat"
-    # (e.g. Data/Managed/Resources/AWSSDK.Core.dll-resources.dat = Core.endpoints.json
-    # data, header 1F 00 00 00). That is platform-neutral managed resource data, not a
-    # Windows-only native DLL/PE dependency; only real dependency files count here.
-    win_hits = [n for n in names
-                if WIN_DEPS.search(n) and not n.lower().endswith(".dll-resources.dat")]
+    win_hits = [n for n in names if WIN_DEPS.search(n)]
     check("no_windows_steam_gdk_xinput_aws_files", not win_hits, win_hits[:10])
     pe_dlls = []
+    modhost_managed = []
     for n in names:
         if n.lower().endswith(".dll"):
             try:
                 if read_member(n, 2) == b"MZ":
-                    pe_dlls.append(n)
+                    # mt2-mod: managed .NET shim assemblies shipped for the mod host
+                    # (BepInEx.dll / 0Harmony.dll under Data/Raw/MT2ModHost) are PE files
+                    # with CLR metadata (BSJB), not Windows native dependencies.
+                    if "/data/raw/mt2modhost/" in n.lower() and b"BSJB" in read_member(n):
+                        modhost_managed.append(n)
+                    else:
+                        pe_dlls.append(n)
             except Exception:  # noqa
                 pass
     check("no_windows_PE_dlls", not pe_dlls, pe_dlls[:10])
