@@ -187,6 +187,8 @@ jobs:
           APP_VERSION: ${{ inputs.app_version }}
           BUILD_NUMBER: ${{ inputs.build_number || github.run_number }}
           IOS_DEPLOYMENT_TARGET: ${{ inputs.ios_deployment_target }}
+          IPA_SLUG: JitHarmonyProto-IOS
+          BUILD_INFO_APP: JitHarmonyProto
         run: |
           set -euo pipefail
           echo "APP_VERSION=$APP_VERSION BUILD_NUMBER=$BUILD_NUMBER"
@@ -226,7 +228,7 @@ jobs:
           if [ -z "$TAG" ]; then TAG="mt2-ios-b${{ inputs.build_number || github.run_number }}-a${{ github.run_attempt }}"; fi
           gh release create "$TAG" out/*.ipa out/*.ipa.sha256 out/build-info.txt \
             --repo "$GITHUB_REPOSITORY" \
-            --title "MonsterTrain2 iOS unsigned $TAG" \
+            --title "JitHarmonyProto iOS unsigned $TAG" \
             --notes-file out/build-info.txt
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,isDraft,assets
 
@@ -235,7 +237,7 @@ jobs:
         shell: bash
         run: |
           {
-            echo "### MonsterTrain2 iOS unsigned build (B line: xcodebuild only)"
+            echo "### JitHarmonyProto iOS unsigned build (r150 prototype, xcodebuild only)"
             echo "- result: ${{ job.status }}"
             echo "- runner: ${{ inputs.runner }}"
             echo "- run_id: ${{ github.run_id }} attempt: ${{ github.run_attempt }}"
