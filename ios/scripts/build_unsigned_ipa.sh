@@ -172,7 +172,7 @@ rm -rf "$STAGE"
 mkdir -p "$STAGE/Payload"
 ditto --norsrc "$APP" "$STAGE/Payload/$APP_NAME"
 
-BASE="MonsterTrain2-IOS-${APP_VERSION}-b${BUILD_NUMBER}-unsigned"
+BASE="${IPA_SLUG:-MonsterTrain2-IOS}-${APP_VERSION}-b${BUILD_NUMBER}-unsigned"
 IPA="$OUT_DIR/$BASE.ipa"
 rm -f "$IPA"
 ( cd "$STAGE" && zip -qry -y "$IPA" Payload )
@@ -194,7 +194,7 @@ IPA_SHA="$(shasum -a 256 "$IPA" | awk '{print $1}')"
 printf '%s  %s\n' "$IPA_SHA" "$(basename "$IPA")" > "$OUT_DIR/$BASE.ipa.sha256"
 
 cat > "$OUT_DIR/build-info.txt" <<EOF
-app: MonsterTrain2
+app: ${BUILD_INFO_APP:-MonsterTrain2}
 platform: iOS (arm64)
 signing: unsigned (CODE_SIGNING_ALLOWED=NO, no profile, no _CodeSignature)
 bundle_id: $BUNDLE_ID
