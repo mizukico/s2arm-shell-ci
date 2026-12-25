@@ -18,6 +18,9 @@ name: ogmd-ios-i1
 #            iPhoneOS27.1 SDK: drop CAMetalLayer.displaySyncEnabled from the iOS branch (macOS
 #            only); iOS camera uses AVCaptureDeviceTypeExternal (ExternalUnknown is macOS-only);
 #            netctl has no <net/route.h> on iOS and reports no default gateway.
+#   1dc56e9  link Foundation and CoreGraphics explicitly (run 51862347985 compiled all 688 units
+#            and failed only at link on CG*/NS* symbols; clang does not autolink frameworks here);
+#            the Android-equeue exclusion is now a Mach-O (Darwin + iOS) rule, map stays 11.
 # Emitted units: 688 (250 assembly, 438 C) + 1 link step = 689 ninja steps.
 #
 # Game-derived inputs (eboot.bin, the three PRX, guest_image.bin, GameData) are read from the
@@ -28,7 +31,7 @@ on:
       source_ref:
         description: "Pinned I1 commit in mizukico/srwog-md-android (40-hex; I1 + iOS equeue build-fix)"
         required: true
-        default: "775c521ec75086c7e8370fdcaf0f3b7182ae0f64"
+        default: "1dc56e9d1ccce6488b87f973f5af6068814dccb4"
         type: string
       input_tag:
         description: "Private input release tag in mizukico/ogmd-ios-build"
