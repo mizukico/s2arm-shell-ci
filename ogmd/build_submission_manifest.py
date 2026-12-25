@@ -162,6 +162,11 @@ def main() -> int:
     }
     toolchain = {
         "sw_vers": host.get("sw_vers"),
+        "sw_vers_text": f"{host.get('sw_vers', {}).get('product')} "
+                        f"{host.get('sw_vers', {}).get('version')} "
+                        f"({host.get('sw_vers', {}).get('build')})",
+        "macos_version": host.get("sw_vers", {}).get("version"),
+        "macos_build": host.get("sw_vers", {}).get("build"),
         "xcodebuild": host.get("xcodebuild"),
         "xcode_version": host.get("xcode_version"),
         "xcode_build": host.get("xcode_build"),
@@ -245,6 +250,7 @@ def main() -> int:
             "storage": "private_github_release_asset",
             "repo": args.private_repo,
             "release_tag": args.release_tag,
+            "id": asset.get("id"),
             "asset_id": asset.get("id"),
             "name": asset.get("name"),
             "size_in_bytes": asset.get("size"),
