@@ -87,16 +87,21 @@ jobs:
           } | tee "$EVIDENCE/host.txt"
           cp "$EVIDENCE/host.txt" "$RUNNER_TEMP/host.txt"
 
-      - name: Apply Apple logcat guard to the pinned runtime source
+      - name: Apply pinned-source patches for the Darwin build
         shell: bash
         run: |
           set -euo pipefail
-          PATCH="$GITHUB_WORKSPACE/ogmd/patches/0001-guard-android-logcat.patch"
-          git -C "$GITHUB_WORKSPACE/src" apply --check "$PATCH"
-          git -C "$GITHUB_WORKSPACE/src" apply "$PATCH"
           {
             git -C "$GITHUB_WORKSPACE/src" diff --stat
-            echo "patch_sha256=$(shasum -a 256 "$PATCH" | awk '{print $1}')"
+            for name in \
+              0001-guard-android-logcat.patch \
+              0002-darwin-runtime-selection-zstd.patch; do
+              PATCH="$GITHUB_WORKSPACE/ogmd/patches/$name"
+              git -C "$GITHUB_WORKSPACE/src" apply --check "$PATCH"
+              git -C "$GITHUB_WORKSPACE/src" apply "$PATCH"
+              echo "patch_sha256=$name $(shasum -a 256 "$PATCH" | awk '{print $1}')"
+            done
+            git -C "$GITHUB_WORKSPACE/src" diff --stat
           } | tee "$RUNNER_TEMP/ogmd-evidence/source-patch.txt"
 
       - name: Download and verify private build inputs
@@ -177,7 +182,7 @@ jobs:
             src/3rdparty/gcn-recompiler/libgcn_recompiler.a
             src/3rdparty/spirv-cross/libspirv-cross.a
             src/3rdparty/libatrac9/libatrac9.a
-          key: ogmd-ps4recomp-darwin-arm64-25343f3-xcode27-p1-v2
+          key: ogmd-ps4recomp-darwin-arm64-25343f3-xcode27-p1-v3
 
       - name: Build ps4-recomp generator and static shader libraries
         if: steps.cache-ps4recomp.outputs.cache-hit != 'true'
@@ -198,9 +203,9 @@ jobs:
             src/3rdparty/gcn-recompiler/libgcn_recompiler.a
             src/3rdparty/spirv-cross/libspirv-cross.a
             src/3rdparty/libatrac9/libatrac9.a
-          key: ogmd-ps4recomp-darwin-arm64-25343f3-xcode27-p1-v2
+          key: ogmd-ps4recomp-darwin-arm64-25343f3-xcode27-p1-v3
 
-      - name: Install FreeType and FFmpeg for the generated runtime
+      - name: Install FreeType, FFmpeg and Zstd for the generated runtime
         shell: bash
         run: |
           set -euo pipefail
@@ -223,15 +228,17 @@ jobs:
               export PATH="$RUNNER_TEMP/pkg-config-bin:$PATH"
             fi
           fi
-          for formula in freetype ffmpeg; do
+          for formula in freetype ffmpeg zstd; do
             if ! brew list --formula "$formula" >/dev/null 2>&1; then
               brew install "$formula"
             fi
           done
           pkg-config --modversion freetype2
           pkg-config --modversion libavcodec
+          pkg-config --modversion libzstd
           pkg-config --cflags --libs freetype2 | tee "$RUNNER_TEMP/ogmd-evidence/pkg-config-freetype.txt"
           pkg-config --cflags --libs libavcodec libavformat libavutil libswscale libswresample | tee "$RUNNER_TEMP/ogmd-evidence/pkg-config-ffmpeg.txt"
+          pkg-config --cflags --libs libzstd | tee "$RUNNER_TEMP/ogmd-evidence/pkg-config-zstd.txt"
 
       - name: Emit Mach-O arm64 AOT and host build manifest on macOS
         shell: bash
@@ -259,13 +266,19 @@ jobs:
           grep -q -- 'libatrac9.a' "$BUILD/build.ninja"
           grep -q -- '-lfreetype' "$BUILD/build.ninja"
           grep -q -- '-lavcodec' "$BUILD/build.ninja"
-          grep -q 'Emitted 697 source files' "$EVIDENCE/generate.log"
+          grep -q -- '-lzstd' "$BUILD/build.ninja"
+          if grep -q 'ps4_equeue_android' "$BUILD/build.ninja"; then
+            echo 'Android equeue source leaked into the Darwin build manifest' >&2
+            exit 1
+          fi
+          grep -q 'Emitted 696 source files' "$EVIDENCE/generate.log"
           cat "$BUILD/hle_report.txt"
           cp "$BUILD/build.ninja" "$EVIDENCE/build.ninja"
           cp "$BUILD/hle_report.txt" "$EVIDENCE/hle_report.txt"
-          echo "generated_units=697 code_s=248 code_reg_c=248"
+          echo "generated_units=696 code_s=248 code_reg_c=248 equeue_android=excluded"
           echo "macos_flags_and_frameworks=present"
           echo "aot_libs_linked=libgcn_recompiler.a,libspirv-cross.a,libatrac9.a"
+          echo "runtime_libs_linked=freetype,ffmpeg,libzstd"
           df -h / "$RUNNER_TEMP"
 
       - name: Compile and link ps4_app with ninja

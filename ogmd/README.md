@@ -31,14 +31,24 @@ GitHub-hosted `xcode-27` runner and runs it against the Android port's BYOG `app
 
 ## Source patch
 
-The pinned upstream commit has two Android-only crash-log loops (`__android_log_print`)
-inside an `#if defined(__APPLE__) || defined(__ANDROID__)` block in
-`pkg/runtime/core/recomp_runtime.c`. The first GHA attempt (run 51830222055) stopped at
-`recomp_runtime.c:324` and `:348` because the Apple SDK does not declare that Android
-logging function. `ogmd/patches/0001-guard-android-logcat.patch` moves the logcat loops
-behind `#else` (Android only); it does not change the macOS crash output. The workflow
-applies the patch with `git apply --check` before building, and the generator cache key
-is bumped to `...-p1-v2` because the generator embeds this runtime source.
+The pinned upstream commit is the Android fork as it stood before its macOS build path was
+retested. Two small source patches restore the Darwin build without touching game data:
+
+1. `0001-guard-android-logcat.patch`: the first GHA attempt (run 51830222055) stopped at
+   `pkg/runtime/core/recomp_runtime.c:324` and `:348`; the Android-only
+   `__android_log_print` crash loops sat inside an Apple/Android block. They move behind
+   `#else` (Android only), without changing the macOS crash output.
+2. `0002-darwin-runtime-selection-zstd.patch`: the second attempt (run 51833462898) reached
+   517/698 units and stopped at `pkg/runtime/kernel/equeue/ps4_equeue_android.c:133`
+   (`pthread_condattr_setclock` is not available on Darwin). The Android fork added that
+   portable equeue unit next to the macOS kqueue `ps4_equeue.c`, but the generator compiled
+   both. The patch excludes `ps4_equeue_android.c` for `target.DarwinARM64`. The same patch
+   adds `pkg-config libzstd` flags to `build.ninja` because the Android fork's `.zpsarc`
+   VFS (`ps4_zpsarc.c`) is now in the runtime and needs zstd headers/libraries. The
+   expected emitted count becomes 696 (250 assembly, 446 C).
+
+The workflow applies both patches with `git apply --check` before building, and the
+generator cache key is `...-p1-v3` because the generator embeds the patched runtime source.
 
 ## Local preflight before dispatch
 

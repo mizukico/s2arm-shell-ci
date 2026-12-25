@@ -1,0 +1,62 @@
+diff --git a/pkg/cli/cli.go b/pkg/cli/cli.go
+index 9cd80a4..b5a62cf 100644
+--- a/pkg/cli/cli.go
++++ b/pkg/cli/cli.go
+@@ -516,7 +516,10 @@ func Execute(args []string) (err error) {
+ 			}
+ 			return nil
+ 		}
+-		if isRuntimeSource(info.Name()) {
++		// ps4_equeue.c is the macOS kqueue implementation; the Android fork adds
++		// ps4_equeue_android.c as the portable implementation for ELF builds. Both export the
++		// same kernel API, so a Mach-O build compiles only the kqueue unit.
++		if isRuntimeSource(info.Name()) && !(cfg.Target == target.DarwinARM64 && info.Name() == "ps4_equeue_android.c") {
+ 			runtimeCFiles = append(runtimeCFiles, path)
+ 		}
+ 		return nil
+@@ -725,9 +728,29 @@ func finishBuild(ctx context.Context, ev *events.Writer, cfg *Config, targetBin,
+ 	return nil
+ }
+ 
++// findZstd returns the compiler and linker flags for libzstd. The Android port's
++// .zpsarc VFS needs it, but the original desktop generator did not link it.
++func findZstd() (cflags, libs []string) {
++	if out, err := exec.Command("pkg-config", "--cflags", "libzstd").Output(); err == nil {
++		cflags = strings.Fields(string(out))
++	}
++	if out, err := exec.Command("pkg-config", "--libs", "libzstd").Output(); err == nil {
++		libs = strings.Fields(string(out))
++	}
++	const brew = "/opt/homebrew/opt/zstd"
++	if len(cflags) == 0 && fileExists(filepath.Join(brew, "include", "zstd.h")) {
++		cflags = []string{"-I" + filepath.Join(brew, "include")}
++	}
++	if len(libs) == 0 && (fileExists(filepath.Join(brew, "lib", "libzstd.dylib")) || fileExists(filepath.Join(brew, "lib", "libzstd.a"))) {
++		libs = []string{"-L" + filepath.Join(brew, "lib"), "-lzstd"}
++	}
++	return cflags, libs
++}
++
+ func generateNinjaBuild(cFiles []string, outDir string, includeDirs []string, targetBin string, optLevel string, asan, debug bool) error {
+ 	ftCflags, ftLibs := findFreeType()
+ 	ffCflags, ffLibs := findFFmpeg()
++	zsCflags, zsLibs := findZstd()
+ 
+ 	var sb strings.Builder
+ 	sb.WriteString("ninja_required_version = 1.5\n\n")
+@@ -744,6 +767,7 @@ func generateNinjaBuild(cFiles []string, outDir string, includeDirs []string, ta
+ 	}
+ 	incFlags = append(incFlags, ftCflags...)
+ 	incFlags = append(incFlags, ffCflags...)
++	incFlags = append(incFlags, zsCflags...)
+ 
+ 	hasAsm := false
+ 	for _, f := range cFiles {
+@@ -837,6 +861,7 @@ func generateNinjaBuild(cFiles []string, outDir string, includeDirs []string, ta
+ 	}
+ 	ldflags = append(ldflags, ftLibs...)
+ 	ldflags = append(ldflags, ffLibs...)
++	ldflags = append(ldflags, zsLibs...)
+ 
+ 	fmt.Fprintf(&sb, "ldflags = %s\n\n", ninjaShellArgs(ldflags))
+ 	sb.WriteString("rule link_bin\n")
