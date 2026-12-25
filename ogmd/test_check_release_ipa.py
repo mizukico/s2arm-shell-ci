@@ -1,0 +1,271 @@
+#!/usr/bin/env python3
+"""Synthetic-fixture self-test for check_release_ipa.py (stdlib only)."""
+
+from __future__ import annotations
+
+import json
+import plistlib
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+GATE = HERE / "check_release_ipa.py"
+APP = "Payload/OGMD.app"
+ARM64 = 0x0100000C
+X86_64 = 0x01000007
+
+
+def thin(cpu: int) -> bytes:
+    return b"\xcf\xfa\xed\xfe" + struct.pack("<I", cpu) + b"\x00" * (4096 - 8)
+
+
+def fat(cpus) -> bytes:
+    out = bytearray(b"\xca\xfe\xba\xbe" + struct.pack(">I", len(cpus)))
+    off = 4096
+    for cpu in cpus:
+        out += struct.pack(">IIIII", cpu, 0, off, 4096, 0)
+        off += 4096
+    out += b"\x00" * (4096 - len(out))
+    return bytes(out)
+
+
+def base_info(**overrides):
+    info = {
+        "CFBundleIdentifier": "dev.example.ogmd",
+        "CFBundleExecutable": "Ogmd",
+        "CFBundleName": "OGMD",
+        "CFBundleDisplayName": "OGMD",
+        "CFBundlePackageType": "APPL",
+        "CFBundleShortVersionString": "1.0",
+        "CFBundleVersion": "101",
+        "MinimumOSVersion": "15.0",
+        "LSRequiresIPhoneOS": True,
+        "UIRequiredDeviceCapabilities": ["arm64"],
+        "UIDeviceFamily": [1],
+        "UISupportedInterfaceOrientations": [
+            "UIInterfaceOrientationLandscapeLeft",
+            "UIInterfaceOrientationLandscapeRight",
+        ],
+        "UIFileSharingEnabled": True,
+        "LSSupportsOpeningDocumentsInPlace": True,
+    }
+    info.update(overrides)
+    return info
+
+
+class GateTests(unittest.TestCase):
+    maxDiff = None
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="ogmd-ipa-gate-")
+        self.root = Path(self.tmp.name)
+        self.counter = 0
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def make_ipa(self, info=None, files=None, main=None, executable=None):
+        self.counter += 1
+        ipa = self.root / f"case-{self.counter}.ipa"
+        if info is None:
+            info = base_info()
+        exe = executable or info.get("CFBundleExecutable", "Ogmd")
+        members = {
+            f"{APP}/Info.plist": plistlib.dumps(info),
+            f"{APP}/{exe}": main if main is not None else thin(ARM64),
+        }
+        for name, data in (files or {}).items():
+            members[name] = data
+        with zipfile.ZipFile(ipa, "w", zipfile.ZIP_DEFLATED) as z:
+            for name, data in members.items():
+                zi = zipfile.ZipInfo(name)
+                zi.external_attr = 0o100644 << 16
+                z.writestr(zi, data)
+        return ipa
+
+    def run_gate(self, ipa, *extra):
+        out = self.root / f"gate-{self.counter}.json"
+        cmd = [sys.executable, str(GATE), str(ipa), "--json", str(out),
+               "--expect-bundle-id", "dev.example.ogmd", "--expect-version", "1.0",
+               "--previous-build-number", "100", *extra]
+        p = subprocess.run(cmd, capture_output=True, text=True)
+        result = json.loads(out.read_text(encoding="utf-8")) if out.exists() else None
+        return p, result
+
+    def assert_pass(self, ipa, *extra):
+        p, result = self.run_gate(ipa, *extra)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(result["verdict"], "PASS")
+        return result
+
+    def assert_fail(self, ipa, check_name=None, *extra):
+        p, result = self.run_gate(ipa, *extra)
+        self.assertNotEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(result["verdict"], "FAIL")
+        failed = {c["name"] for c in result["checks"] if c["status"] == "FAIL"}
+        if check_name:
+            self.assertIn(check_name, failed, failed)
+        return result
+
+    # 1
+    def test_good_unsigned_arm64_ipa_passes(self):
+        self.assert_pass(self.make_ipa(files={
+            f"{APP}/Frameworks/libswiftCore.dylib": thin(ARM64),
+        }))
+
+    # 2
+    def test_extra_top_level_fails(self):
+        self.assert_fail(self.make_ipa(files={"SwiftSupport/libswiftCore.dylib": thin(ARM64)}),
+                         "only_payload_top_level")
+
+    # 3
+    def test_second_app_bundle_fails(self):
+        self.assert_fail(self.make_ipa(files={
+            "Payload/Other.app/Info.plist": plistlib.dumps(base_info()),
+            "Payload/Other.app/Other": thin(ARM64),
+        }), "single_payload_app")
+
+    # 4
+    def test_x86_64_main_fails(self):
+        self.assert_fail(self.make_ipa(main=thin(X86_64)), "main_executable_arm64_only")
+
+    # 5
+    def test_fat_binary_with_extra_arch_fails(self):
+        self.assert_fail(self.make_ipa(main=fat([ARM64, X86_64])), "main_executable_arm64_only")
+
+    # 6
+    def test_non_arm64_dylib_fails(self):
+        self.assert_fail(self.make_ipa(files={f"{APP}/Frameworks/libx86.dylib": thin(X86_64)}),
+                         "all_macho_arm64_only")
+
+    # 7
+    def test_wrong_bundle_id_fails(self):
+        self.assert_fail(self.make_ipa(info=base_info(CFBundleIdentifier="dev.example.other")),
+                         "bundle_id_matches_expected")
+
+    # 8
+    def test_wrong_short_version_fails(self):
+        self.assert_fail(self.make_ipa(info=base_info(CFBundleShortVersionString="2.0")),
+                         "short_version_matches_expected")
+
+    # 9
+    def test_nonmonotonic_build_fails(self):
+        self.assert_fail(self.make_ipa(info=base_info(CFBundleVersion="100")),
+                         "build_number_monotonic")
+
+    # 10
+    def test_non_integer_build_fails(self):
+        self.assert_fail(self.make_ipa(info=base_info(CFBundleVersion="abc")),
+                         "build_version_is_integer")
+
+    # 11
+    def test_missing_required_plist_key_fails(self):
+        info = base_info()
+        del info["UIFileSharingEnabled"]
+        self.assert_fail(self.make_ipa(info=info), "info_plist_required_keys")
+
+    # 12
+    def test_min_os_below_floor_fails(self):
+        self.assert_fail(self.make_ipa(info=base_info(MinimumOSVersion="14.0")),
+                         "minimum_os_not_below_floor")
+
+    # 13
+    def test_app0_game_data_path_fails(self):
+        self.assert_fail(self.make_ipa(files={f"{APP}/app0/archive/lang.zpsarc": b"x"}),
+                         "no_game_data_paths_or_names")
+
+    # 14
+    def test_eboot_game_data_path_fails(self):
+        self.assert_fail(self.make_ipa(files={f"{APP}/eboot.bin": b"x"}),
+                         "no_game_data_paths_or_names")
+
+    # 15
+    def test_get_task_allow_token_fails(self):
+        self.assert_fail(self.make_ipa(files={f"{APP}/notes.txt": b"get-task-allow"}),
+                         "no_jit_or_get_task_allow_tokens")
+
+    # 16
+    def test_jit_dynamic_codesigning_token_fails(self):
+        self.assert_fail(self.make_ipa(files={f"{APP}/notes.txt": b"dynamic-codesigning"}),
+                         "no_jit_or_get_task_allow_tokens")
+
+    # 17
+    def test_embedded_provisioning_profile_fails(self):
+        self.assert_fail(self.make_ipa(files={f"{APP}/embedded.mobileprovision": b"x"}),
+                         "unsigned_no_provisioning_profile")
+
+    # 18
+    def test_code_signature_directory_fails(self):
+        self.assert_fail(self.make_ipa(files={f"{APP}/_CodeSignature/CodeResources": b"x"}),
+                         "unsigned_no_CodeSignature")
+
+    # 19
+    def test_entitlements_file_fails(self):
+        self.assert_fail(self.make_ipa(files={f"{APP}/archived-expanded-entitlements.xcent": b"x"}),
+                         "no_entitlement_files")
+
+    # 20
+    def test_portrait_only_fails(self):
+        self.assert_fail(self.make_ipa(info=base_info(
+            UISupportedInterfaceOrientations=["UIInterfaceOrientationPortrait"])),
+            "landscape_orientations")
+
+    # 21
+    def test_wrong_device_family_fails(self):
+        self.assert_fail(self.make_ipa(info=base_info(UIDeviceFamily=[2, 3])),
+                         "device_family_contains_iphone")
+
+    # 22
+    def test_oversized_member_fails(self):
+        self.assert_fail(self.make_ipa(files={f"{APP}/big.bin": b"x" * 1024}),
+                         "no_oversized_member", "--max-member-bytes", "512")
+
+    # 23
+    def test_symlink_member_fails(self):
+        ipa = self.root / "symlink.ipa"
+        with zipfile.ZipFile(ipa, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr(f"{APP}/Info.plist", plistlib.dumps(base_info()))
+            z.writestr(f"{APP}/Ogmd", thin(ARM64))
+            zi = zipfile.ZipInfo(f"{APP}/link")
+            zi.external_attr = 0o120777 << 16
+            z.writestr(zi, b"Ogmd")
+        self.assert_fail(ipa, "no_symlink_members")
+
+    # 24
+    def test_case_insensitive_duplicate_path_fails(self):
+        ipa = self.root / "dup.ipa"
+        with zipfile.ZipFile(ipa, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr(f"{APP}/Info.plist", plistlib.dumps(base_info()))
+            z.writestr(f"{APP}/Ogmd", thin(ARM64))
+            z.writestr(f"{APP}/README", b"a")
+            z.writestr(f"{APP}/readme", b"b")
+        self.assert_fail(ipa, "no_case_insensitive_duplicate_paths")
+
+    # 25
+    def test_path_traversal_member_fails(self):
+        ipa = self.root / "trav.ipa"
+        with zipfile.ZipFile(ipa, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr(f"{APP}/Info.plist", plistlib.dumps(base_info()))
+            z.writestr(f"{APP}/Ogmd", thin(ARM64))
+            z.writestr("Payload/../escape", b"x")
+        self.assert_fail(ipa, "no_absolute_or_traversal_member")
+
+    # 26
+    def test_optional_expect_build_and_min_os(self):
+        self.assert_fail(self.make_ipa(info=base_info(CFBundleVersion="102")), None,
+                         "--expect-build", "101")
+        ipa = self.root / "min-os.ipa"
+        with zipfile.ZipFile(ipa, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr(f"{APP}/Info.plist", plistlib.dumps(base_info(
+                CFBundleVersion="102", MinimumOSVersion="15.0")))
+            z.writestr(f"{APP}/Ogmd", thin(ARM64))
+        self.assert_pass(ipa, "--expect-min-os", "15.0", "--expect-build", "102")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

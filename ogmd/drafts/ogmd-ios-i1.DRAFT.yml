@@ -1,0 +1,243 @@
+name: ogmd-ios-i1
+
+# DRAFT (2026-12-26): waiting for the engineering I1 commit and its CLI/static-dependency
+# contract. This file is intentionally NOT under .github/workflows yet. It is kept
+# actionlint-clean while the three CONTRACT PENDING steps are placeholders.
+#
+# Planned contract (to fill from the I1 commit):
+#   ps4-recomp -target ios -compile=true -j 2 -app-dir <GameData/app0> \
+#     -o <build-dir> [-bundle-id ... -version ... -build ...] <uroot/eboot.bin>
+#   -> build-dir/<Name>.app containing Info.plist, arm64 executable, Frameworks/
+#   iOS static deps: FreeType, FFmpeg, zstd, GCN recompiler, SPIRV-Cross, libatrac9.
+on:
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: "Pinned I1 commit in mizukico/srwog-md-android (replace PENDING_I1_COMMIT)"
+        required: true
+        default: "PENDING_I1_COMMIT"
+        type: string
+      input_tag:
+        description: "Private input release tag in mizukico/ogmd-ios-build"
+        required: true
+        default: "ogmd-input-20261226"
+        type: string
+      build_number:
+        description: "CFBundleVersion (must be greater than the previous private iOS build)"
+        required: true
+        default: "2026122601"
+        type: string
+      app_version:
+        description: "CFBundleShortVersionString"
+        required: true
+        default: "1.0.0"
+        type: string
+      bundle_id:
+        description: "CFBundleIdentifier (confirm the engineering default)"
+        required: true
+        default: "dev.wie.ps4recomp.ogmd"
+        type: string
+      min_ios:
+        description: "MinimumOSVersion / deployment target (confirm the engineering default)"
+        required: true
+        default: "27.0"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ogmd-ios-i1
+  cancel-in-progress: false
+
+env:
+  OGMD_INPUT_REPO: mizukico/ogmd-ios-build
+  OGMD_SOURCE_REPO: mizukico/srwog-md-android
+  OGMD_INPUT_ZIP_SHA256: "94a654308919f29636318dc2d343e6022aa80c7f4c419be4711d7cb3e05f47ce"
+  OGMD_GAMEDATA_SHA256: "f76143443bb7250f356482590b1f72c782cfe4988b91ca77588501c6aed28fc8"
+  OGMD_GAMEDATA_BYTES: "7354608664"
+  OGMD_APP0_BYTES: "7332876838"
+  OGMD_IOS_TAG: "ogmd-ios-i1-b${{ inputs.build_number }}-a${{ github.run_attempt }}"
+
+jobs:
+  ios-arm64:
+    name: Build and privately archive unsigned OGMD iOS IPA
+    runs-on: xcode-27
+    timeout-minutes: 360
+    steps:
+      - name: Checkout CI helper scripts
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: "Guard: drafts must not be dispatched before the contract is filled"
+        shell: bash
+        run: |
+          if [ "${{ inputs.source_ref }}" = "PENDING_I1_COMMIT" ]; then
+            echo "DRAFT: fill the I1 source_ref and CONTRACT PENDING steps first" >&2
+            exit 1
+          fi
+
+      - name: Checkout pinned I1 source with submodules
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.OGMD_SOURCE_REPO }}
+          ref: ${{ inputs.source_ref }}
+          path: src
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Set up Go 1.27.1
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.1"
+          cache: false
+
+      - name: Host facts, iOS SDK and evidence directory
+        shell: bash
+        run: |
+          set -euo pipefail
+          EVIDENCE="$RUNNER_TEMP/ogmd-ios-evidence"
+          mkdir -p "$EVIDENCE"
+          echo "EVIDENCE=$EVIDENCE" >> "$GITHUB_ENV"
+          python3 ogmd/host_facts.py "$EVIDENCE" | tee "$EVIDENCE/host.stdout.txt"
+          test "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["ios_sdk_version"])' "$EVIDENCE/host.json")" != ""
+
+      - name: Compute previous private iOS build number
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.OGMD_INPUT_TOKEN }}
+          TARGET_BUILD_NUMBER: ${{ inputs.build_number }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' >> "$GITHUB_ENV"
+          import json, os, re, subprocess, sys
+          out = subprocess.check_output(
+              ["gh", "release", "list", "-R", os.environ["OGMD_INPUT_REPO"],
+               "--limit", "100", "--json", "tagName"], text=True)
+          tags = [x["tagName"] for x in json.loads(out)]
+          nums = [int(m.group(1)) for t in tags for m in [re.match(r"ogmd-ios-i1-b(\\d+)-a\\d+$", t)] if m]
+          prev = max(nums) if nums else 0
+          print(f"PREVIOUS_IOS_BUILD={prev}")
+          PY
+          echo "previous_ios_build=$PREVIOUS_IOS_BUILD"
+          if [ "$PREVIOUS_IOS_BUILD" -ge "$TARGET_BUILD_NUMBER" ]; then
+            echo "build_number $TARGET_BUILD_NUMBER must exceed previous $PREVIOUS_IOS_BUILD" >&2
+            exit 1
+          fi
+
+      - name: Download and verify private build inputs
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.OGMD_INPUT_TOKEN }}
+          OGMD_INPUT_TAG: ${{ inputs.input_tag }}
+        run: |
+          set -euo pipefail
+          EVIDENCE="$RUNNER_TEMP/ogmd-ios-evidence"
+          IN="$RUNNER_TEMP/ogmd-input"
+          mkdir -p "$IN/dl" "$IN/parts" "$IN/game"
+          gh release download "$OGMD_INPUT_TAG" --repo "$OGMD_INPUT_REPO" \
+            --pattern "ogmd-input.zip" --dir "$IN/dl" --clobber
+          printf '%s  %s\n' "$OGMD_INPUT_ZIP_SHA256" "$IN/dl/ogmd-input.zip" | shasum -a 256 -c -
+          unzip -q "$IN/dl/ogmd-input.zip" -d "$IN"
+          for part in aa bb cc dd; do
+            gh release download "$OGMD_INPUT_TAG" --repo "$OGMD_INPUT_REPO" \
+              --pattern "GameData.zip.part-$part" --dir "$IN/parts" --clobber
+          done
+          cat "$IN/parts/GameData.zip.part-aa" "$IN/parts/GameData.zip.part-bb" \
+              "$IN/parts/GameData.zip.part-cc" "$IN/parts/GameData.zip.part-dd" > "$IN/GameData.zip"
+          test "$(stat -f%z "$IN/GameData.zip")" -eq "$OGMD_GAMEDATA_BYTES"
+          printf '%s  %s\n' "$OGMD_GAMEDATA_SHA256" "$IN/GameData.zip" | shasum -a 256 -c -
+          unzip -q "$IN/GameData.zip" 'app0/*' -d "$IN/game"
+          rm -rf "$IN/parts" "$IN/GameData.zip" "$IN/dl"
+          test "$(find "$IN/game/app0" -type f | wc -l | tr -d ' ')" -eq 17
+          test -f "$IN/game/app0/sce_sys/param.sfo"
+          test -f "$IN/uroot/eboot.bin"
+          shasum -a 256 "$IN/uroot/eboot.bin" "$IN/uroot/sce_module/libc.prx" \
+            "$IN/uroot/sce_module/libSceFios2.prx" "$IN/uroot/sce_module/libSceNpToolkit.prx" \
+            "$IN/guest_image.bin" | tee "$EVIDENCE/input-verification.txt"
+
+      - name: CONTRACT PENDING - stage iOS static deps and build host ps4-recomp
+        shell: bash
+        run: |
+          echo "CONTRACT PENDING: replace with engineering I1 iOS static-deps command." >&2
+          echo "Host generator: bash ogmd/build_generator.sh ..." >&2
+          exit 1
+
+      - name: CONTRACT PENDING - build -target ios flat .app
+        shell: bash
+        run: |
+          echo "CONTRACT PENDING: replace with engineering I1 CLI flags/output contract." >&2
+          exit 1
+
+      - name: Package only Payload/ into an unsigned IPA
+        shell: bash
+        run: |
+          set -euo pipefail
+          EVIDENCE="$RUNNER_TEMP/ogmd-ios-evidence"
+          BUILD="$RUNNER_TEMP/ogmd-ios-build"
+          IPA="$EVIDENCE/OGMD-unsigned-b${{ inputs.build_number }}.ipa"
+          APP="$(find "$BUILD" -maxdepth 2 -type d -name '*.app' -print | head -n 1)"
+          test -n "$APP" || { echo "no .app found under $BUILD" >&2; exit 1; }
+          echo "APP=$APP" >> "$GITHUB_ENV"
+          STAGE="$RUNNER_TEMP/ogmd-ipa-stage"
+          rm -rf "$STAGE"
+          mkdir -p "$STAGE/Payload"
+          cp -R "$APP" "$STAGE/Payload/"
+          ( cd "$STAGE" && zip -q -r "$IPA" Payload )
+          test -f "$IPA"
+          shasum -a 256 "$IPA" | tee "$EVIDENCE/ipa.sha256"
+          echo "IPA=$IPA" >> "$GITHUB_ENV"
+
+      - name: IPA content gate (arm64, unsigned, no game data, plist, monotonic build)
+        shell: bash
+        run: |
+          set -o pipefail
+          EVIDENCE="$RUNNER_TEMP/ogmd-ios-evidence"
+          set -euo pipefail
+          python3 ogmd/check_release_ipa.py "$IPA" \
+            --json "$EVIDENCE/ipa-gate.json" \
+            --expect-bundle-id "${{ inputs.bundle_id }}" \
+            --expect-version "${{ inputs.app_version }}" \
+            --expect-build "${{ inputs.build_number }}" \
+            --expect-min-os "${{ inputs.min_ios }}" \
+            --previous-build-number "$PREVIOUS_IOS_BUILD" \
+            2>&1 | tee "$EVIDENCE/ipa-gate.txt"
+
+      - name: Extract IPA for file/lipo/otool evidence and dependency assertions
+        shell: bash
+        run: |
+          set -euo pipefail
+          EVIDENCE="$RUNNER_TEMP/ogmd-ios-evidence"
+          EX="$RUNNER_TEMP/ogmd-ipa-extracted"
+          rm -rf "$EX"
+          python3 - "$IPA" "$EX" <<'PY'
+          import sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              z.extractall(sys.argv[2])
+          PY
+          APP="$(find "$EX/Payload" -maxdepth 1 -type d -name '*.app' -print | head -n 1)"
+          EXE="$(python3 -c 'import plistlib,sys; print(plistlib.load(open(sys.argv[1],"rb"))["CFBundleExecutable"])' "$APP/Info.plist")"
+          file "$APP/$EXE" | tee "$EVIDENCE/ios-file.txt"
+          lipo -archs "$APP/$EXE" | tee -a "$EVIDENCE/ios-file.txt"
+          otool -L "$APP/$EXE" | tee "$EVIDENCE/ios-otool-L.txt"
+          if grep -Eq '/opt/homebrew|/usr/local|Cocoa' "$EVIDENCE/ios-otool-L.txt"; then
+            echo "non-iOS dependency found in otool -L" >&2
+            exit 1
+          fi
+          cp "$APP/Info.plist" "$EVIDENCE/Info.plist"
+          python3 - "$EVIDENCE/Info.plist" <<'PY' | tee "$EVIDENCE/info-plist.txt"
+          import plistlib
+          import sys
+          p = plistlib.load(open(sys.argv[1], "rb"))
+          for k in sorted(p):
+              print(f"{k}={p[k]!r}")
+          PY
+
+      - name: CONTRACT PENDING - build iOS manifest, publish private release, upload final manifest
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.OGMD_INPUT_TOKEN }}
+        run: |
+          echo "CONTRACT PENDING: manifest builder + private release publication." >&2
+          exit 1
