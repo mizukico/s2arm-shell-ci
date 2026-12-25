@@ -162,7 +162,7 @@ jobs:
           TARGET_BUILD_NUMBER: ${{ inputs.build_number }}
         run: |
           set -euo pipefail
-          python3 - <<'PY' >> "$GITHUB_ENV"
+          PREVIOUS_IOS_BUILD="$(python3 - <<'PY'
           import json, os, re, subprocess
           out = subprocess.check_output(
               ["gh", "release", "list", "-R", os.environ["OGMD_INPUT_REPO"],
@@ -170,8 +170,10 @@ jobs:
           tags = [x["tagName"] for x in json.loads(out)]
           nums = [int(m.group(1)) for t in tags for m in [re.match(r"ogmd-ios-i1-b(\d+)-a\d+$", t)] if m]
           prev = max(nums) if nums else 0
-          print(f"PREVIOUS_IOS_BUILD={prev}")
+          print(prev)
           PY
+          )"
+          echo "PREVIOUS_IOS_BUILD=$PREVIOUS_IOS_BUILD" >> "$GITHUB_ENV"
           echo "previous_ios_build=$PREVIOUS_IOS_BUILD"
           if [ "$PREVIOUS_IOS_BUILD" -ge "$TARGET_BUILD_NUMBER" ]; then
             echo "build_number $TARGET_BUILD_NUMBER must exceed previous $PREVIOUS_IOS_BUILD" >&2
