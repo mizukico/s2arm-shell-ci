@@ -14,6 +14,10 @@ name: ogmd-ios-i1
 #            pkg/runtime/core/ps4_apple_vm_compat.h (iOS: vm_read_overwrite / vm_region_64 from
 #            <mach/vm_map.h>, 64-bit on arm64; macOS unchanged). First failure was
 #            runtime/kernel/threading/ps4_threading.c:1546 (run 51855651845).
+#   775c521  three more iPhoneOS compile blockers found by a local syntax pass against the exact
+#            iPhoneOS27.1 SDK: drop CAMetalLayer.displaySyncEnabled from the iOS branch (macOS
+#            only); iOS camera uses AVCaptureDeviceTypeExternal (ExternalUnknown is macOS-only);
+#            netctl has no <net/route.h> on iOS and reports no default gateway.
 # Emitted units: 688 (250 assembly, 438 C) + 1 link step = 689 ninja steps.
 #
 # Game-derived inputs (eboot.bin, the three PRX, guest_image.bin, GameData) are read from the
@@ -24,7 +28,7 @@ on:
       source_ref:
         description: "Pinned I1 commit in mizukico/srwog-md-android (40-hex; I1 + iOS equeue build-fix)"
         required: true
-        default: "b2d7f02b3532616fb508d1e661e7e4f740c142d6"
+        default: "775c521ec75086c7e8370fdcaf0f3b7182ae0f64"
         type: string
       input_tag:
         description: "Private input release tag in mizukico/ogmd-ios-build"
