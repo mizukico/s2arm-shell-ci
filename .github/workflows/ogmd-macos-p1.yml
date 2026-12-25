@@ -87,6 +87,18 @@ jobs:
           } | tee "$EVIDENCE/host.txt"
           cp "$EVIDENCE/host.txt" "$RUNNER_TEMP/host.txt"
 
+      - name: Apply Apple logcat guard to the pinned runtime source
+        shell: bash
+        run: |
+          set -euo pipefail
+          PATCH="$GITHUB_WORKSPACE/ogmd/patches/0001-guard-android-logcat.patch"
+          git -C "$GITHUB_WORKSPACE/src" apply --check "$PATCH"
+          git -C "$GITHUB_WORKSPACE/src" apply "$PATCH"
+          {
+            git -C "$GITHUB_WORKSPACE/src" diff --stat
+            echo "patch_sha256=$(shasum -a 256 "$PATCH" | awk '{print $1}')"
+          } | tee "$RUNNER_TEMP/ogmd-evidence/source-patch.txt"
+
       - name: Download and verify private build inputs
         shell: bash
         env:
@@ -165,7 +177,7 @@ jobs:
             src/3rdparty/gcn-recompiler/libgcn_recompiler.a
             src/3rdparty/spirv-cross/libspirv-cross.a
             src/3rdparty/libatrac9/libatrac9.a
-          key: ogmd-ps4recomp-darwin-arm64-25343f3-xcode27-v1
+          key: ogmd-ps4recomp-darwin-arm64-25343f3-xcode27-p1-v2
 
       - name: Build ps4-recomp generator and static shader libraries
         if: steps.cache-ps4recomp.outputs.cache-hit != 'true'
@@ -186,7 +198,7 @@ jobs:
             src/3rdparty/gcn-recompiler/libgcn_recompiler.a
             src/3rdparty/spirv-cross/libspirv-cross.a
             src/3rdparty/libatrac9/libatrac9.a
-          key: ogmd-ps4recomp-darwin-arm64-25343f3-xcode27-v1
+          key: ogmd-ps4recomp-darwin-arm64-25343f3-xcode27-p1-v2
 
       - name: Install FreeType and FFmpeg for the generated runtime
         shell: bash

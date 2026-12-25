@@ -29,6 +29,17 @@ GitHub-hosted `xcode-27` runner and runs it against the Android port's BYOG `app
    `PS4_SCREENSHOT_DIR/sec_*.png` and records process/log facts. It never runs on the user's
    computer.
 
+## Source patch
+
+The pinned upstream commit has two Android-only crash-log loops (`__android_log_print`)
+inside an `#if defined(__APPLE__) || defined(__ANDROID__)` block in
+`pkg/runtime/core/recomp_runtime.c`. The first GHA attempt (run 51830222055) stopped at
+`recomp_runtime.c:324` and `:348` because the Apple SDK does not declare that Android
+logging function. `ogmd/patches/0001-guard-android-logcat.patch` moves the logcat loops
+behind `#else` (Android only); it does not change the macOS crash output. The workflow
+applies the patch with `git apply --check` before building, and the generator cache key
+is bumped to `...-p1-v2` because the generator embeds this runtime source.
+
 ## Local preflight before dispatch
 
 - YAML/workflow linted with `actionlint`; shell helpers checked with `bash -n`.
