@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import plistlib
 import struct
@@ -265,6 +266,51 @@ class GateTests(unittest.TestCase):
                 CFBundleVersion="102", MinimumOSVersion="15.0")))
             z.writestr(f"{APP}/Ogmd", thin(ARM64))
         self.assert_pass(ipa, "--expect-min-os", "15.0", "--expect-build", "102")
+
+    # 27
+    def test_generated_guest_image_allowed_at_app_root_with_expected_content(self):
+        data = b"generated-guest-memory-image-fixture" * 64
+        self.assert_pass(self.make_ipa(files={f"{APP}/guest_image.bin": data}),
+                         "--guest-image-bytes", str(len(data)),
+                         "--guest-image-sha256", hashlib.sha256(data).hexdigest(),
+                         "--require-exact-app-files")
+
+    # 28
+    def test_guest_image_wrong_digest_fails(self):
+        data = b"generated-guest-memory-image-fixture" * 64
+        self.assert_fail(self.make_ipa(files={f"{APP}/guest_image.bin": data}),
+                         "guest_image_sha256_match",
+                         "--guest-image-bytes", str(len(data)),
+                         "--guest-image-sha256", "0" * 64)
+
+    # 29
+    def test_guest_image_wrong_size_fails(self):
+        data = b"generated-guest-memory-image-fixture" * 64
+        self.assert_fail(self.make_ipa(files={f"{APP}/guest_image.bin": data}),
+                         "guest_image_bytes_match",
+                         "--guest-image-bytes", str(len(data) + 1),
+                         "--guest-image-sha256", hashlib.sha256(data).hexdigest())
+
+    # 30
+    def test_guest_image_missing_when_expected_fails(self):
+        self.assert_fail(self.make_ipa(), "guest_image_present",
+                         "--guest-image-bytes", "16", "--guest-image-sha256", "0" * 64)
+
+    # 31
+    def test_guest_image_outside_app_root_still_fails(self):
+        self.assert_fail(self.make_ipa(files={f"{APP}/Frameworks/guest_image.bin": b"x"}),
+                         "no_game_data_paths_or_names")
+
+    # 32
+    def test_exact_app_files_rejects_extra_member(self):
+        self.assert_fail(self.make_ipa(files={f"{APP}/guest_image.bin": b"x", f"{APP}/extra.txt": b"y"}),
+                         "app_bundle_exact_files", "--require-exact-app-files")
+
+    # 33
+    def test_exact_app_files_rejects_nested_member(self):
+        self.assert_fail(self.make_ipa(files={f"{APP}/guest_image.bin": b"x",
+                                               f"{APP}/Frameworks/libx.dylib": thin(ARM64)}),
+                         "app_bundle_exact_files", "--require-exact-app-files")
 
 
 if __name__ == "__main__":

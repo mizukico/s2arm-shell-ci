@@ -24,7 +24,7 @@ from pathlib import Path
 ARM64_CPU = 0x0100000C
 FORBIDDEN_EXT = (".zpsarc", ".psarc", ".cpk", ".pkg", ".prx", ".sprx")
 FORBIDDEN_PATH_WORDS = (
-    "app0", "eboot.bin", "guest_image", "patch0101", "slim.cpk",
+    "app0", "eboot.bin", "patch0101", "slim.cpk",
     "sce_module", "fpkg101", "gamedata.zip",
 )
 FORBIDDEN_ENTITLEMENT_TOKENS = (
@@ -84,6 +84,12 @@ def main() -> int:
     ap.add_argument("--previous-build-number", type=int, default=0)
     ap.add_argument("--min-os-floor", default="15.0")
     ap.add_argument("--max-member-bytes", type=int, default=256 * 1024 * 1024)
+    ap.add_argument("--guest-image-bytes", type=int, default=None,
+                    help="require <app>/guest_image.bin (the generated guest memory image) to have this size")
+    ap.add_argument("--guest-image-sha256", default=None,
+                    help="require <app>/guest_image.bin to have this SHA-256")
+    ap.add_argument("--require-exact-app-files", action="store_true",
+                    help="require the .app to contain exactly {executable, Info.plist, guest_image.bin}")
     args = ap.parse_args()
 
     ipa = Path(args.ipa).resolve()
@@ -225,16 +231,42 @@ def main() -> int:
         check("open_in_place_enabled", info.get("LSSupportsOpeningDocumentsInPlace") is True,
               info.get("LSSupportsOpeningDocumentsInPlace"))
 
-        # Game-data ban on member paths: only names, not binary string tables.
+        # Game-data ban on member paths: only names, not binary string tables. The one
+        # non-code file the iOS runtime needs is the generated guest memory image; it is
+        # accepted only at the top level of the single .app and, when the caller passes
+        # --guest-image-bytes/--guest-image-sha256, only with the exact expected content.
+        guest_member = (app_root + "/guest_image.bin") if app_root else None
         path_hits = []
         for n in names:
             low = n.lower()
             if low.startswith("payload/") and low.endswith(".app/info.plist"):
                 continue
+            if guest_member is not None and low == guest_member.lower():
+                continue
             base = os.path.basename(low)
-            if any(w in low for w in FORBIDDEN_PATH_WORDS) or base.endswith(FORBIDDEN_EXT):
+            if "guest_image" in low or any(w in low for w in FORBIDDEN_PATH_WORDS) \
+                    or base.endswith(FORBIDDEN_EXT):
                 path_hits.append(n)
         check("no_game_data_paths_or_names", not path_hits, path_hits[:20])
+        if args.guest_image_bytes is not None or args.guest_image_sha256 is not None:
+            present = guest_member is not None and guest_member in names
+            check("guest_image_present", present, guest_member or "")
+            if present:
+                gdata = zf.read(guest_member)
+                if args.guest_image_bytes is not None:
+                    check("guest_image_bytes_match", len(gdata) == args.guest_image_bytes,
+                          f"{len(gdata)} vs {args.guest_image_bytes}")
+                if args.guest_image_sha256 is not None:
+                    gsha = sha256_bytes(gdata)
+                    check("guest_image_sha256_match", gsha == args.guest_image_sha256.lower(),
+                          f"{gsha} vs {args.guest_image_sha256.lower()}")
+        if args.require_exact_app_files:
+            app_files = sorted(i.filename[len(app_root) + 1:] for i in infos
+                               if app_root is not None and not i.is_dir()
+                               and i.filename.startswith(app_root + "/"))
+            allowed = sorted([exe, "Info.plist", "guest_image.bin"])
+            check("app_bundle_exact_files", app_files == allowed,
+                  f"got={app_files} allowed={allowed}")
         oversized = [i.filename for i in regular if i.file_size > args.max_member_bytes]
         check("no_oversized_member", not oversized, oversized[:10])
 

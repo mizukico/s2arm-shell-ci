@@ -1,0 +1,433 @@
+name: ogmd-ios-i1
+
+# I1: compile the pinned srwog-md-android I1 commit for -target ios on an xcode-27 macOS
+# runner, link the flat eboot.app against arm64 iPhoneOS static third-party libraries, gate and
+# package it as an UNSIGNED IPA (Payload/ only), and publish the IPA + evidence ONLY to the
+# private release mizukico/ogmd-ios-build. No actions/upload-artifact, no public release.
+#
+# source_ref default is the engineering I1 commit 525ea3e plus ONE build-Bot fix commit
+# e003f8a (ios-i1-buildfix-20261226): -target ios also compiled the Android-fork event queue
+# ps4_equeue_android.c (pthread_condattr_setclock is not on Darwin; duplicate kernel API), so
+# iOS excludes it and uses the P1-proven kqueue ps4_equeue.c like macOS does. Emitted units:
+# 688 (250 assembly, 438 C) + 1 link step = 689 ninja steps.
+#
+# Game-derived inputs (eboot.bin, the three PRX, guest_image.bin, GameData) are read from the
+# private input release by the token secret; nothing derived is committed to this public repo.
+on:
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: "Pinned I1 commit in mizukico/srwog-md-android (40-hex; I1 + iOS equeue build-fix)"
+        required: true
+        default: "e003f8a12e94e3d2ae84d0cda2647f5f1143da8a"
+        type: string
+      input_tag:
+        description: "Private input release tag in mizukico/ogmd-ios-build"
+        required: true
+        default: "ogmd-input-20261226"
+        type: string
+      build_number:
+        description: "CFBundleVersion (must be greater than the previous private iOS build)"
+        required: true
+        default: "2026122601"
+        type: string
+      app_version:
+        description: "CFBundleShortVersionString"
+        required: true
+        default: "1.0.0"
+        type: string
+      bundle_id:
+        description: "CFBundleIdentifier (passed to the CLI as PS4RECOMP_IOS_BUNDLE_ID)"
+        required: true
+        default: "org.ps4recomp.CUSA04712"
+        type: string
+      min_ios:
+        description: "MinimumOSVersion / deployment target expected from the I1 target"
+        required: true
+        default: "27.0"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ogmd-ios-i1
+  cancel-in-progress: false
+
+env:
+  OGMD_INPUT_REPO: mizukico/ogmd-ios-build
+  OGMD_SOURCE_REPO: mizukico/srwog-md-android
+  OGMD_INPUT_ZIP_SHA256: "94a654308919f29636318dc2d343e6022aa80c7f4c419be4711d7cb3e05f47ce"
+  OGMD_GAMEDATA_SHA256: "f76143443bb7250f356482590b1f72c782cfe4988b91ca77588501c6aed28fc8"
+  OGMD_GAMEDATA_BYTES: "7354608664"
+  OGMD_GUEST_IMAGE_SHA256: "cb12486a8a2042d7cbfea7c76d07f6a7fc460d6f920a1c39895b4ebbb96c9156"
+  OGMD_GUEST_IMAGE_BYTES: "21729280"
+
+jobs:
+  ios-arm64:
+    name: Build, gate and privately archive the unsigned OGMD iOS I1 IPA
+    runs-on: xcode-27
+    timeout-minutes: 360
+    steps:
+      - name: Checkout CI helper scripts
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Validate dispatch inputs and compute the private release tag
+        shell: bash
+        env:
+          IN_SOURCE_REF: ${{ inputs.source_ref }}
+          IN_BUILD_NUMBER: ${{ inputs.build_number }}
+          IN_APP_VERSION: ${{ inputs.app_version }}
+          IN_BUNDLE_ID: ${{ inputs.bundle_id }}
+          IN_MIN_IOS: ${{ inputs.min_ios }}
+        run: |
+          set -euo pipefail
+          [[ "$IN_SOURCE_REF" =~ ^[0-9a-f]{40}$ ]] || { echo "source_ref must be a 40-hex commit: $IN_SOURCE_REF" >&2; exit 1; }
+          [[ "$IN_BUILD_NUMBER" =~ ^[0-9]+$ ]] || { echo "build_number must be an integer: $IN_BUILD_NUMBER" >&2; exit 1; }
+          [[ "$IN_APP_VERSION" =~ ^[0-9]+(\.[0-9]+){0,3}$ ]] || { echo "app_version must be numeric dotted: $IN_APP_VERSION" >&2; exit 1; }
+          [[ "$IN_BUNDLE_ID" =~ ^[A-Za-z0-9][A-Za-z0-9.-]{2,}$ ]] || { echo "bundle_id syntax: $IN_BUNDLE_ID" >&2; exit 1; }
+          [[ "$IN_MIN_IOS" = "27.0" ]] || { echo "I1 targets iOS 27.0 only (got $IN_MIN_IOS)" >&2; exit 1; }
+          echo "OGMD_IOS_TAG=ogmd-ios-i1-b${IN_BUILD_NUMBER}-a${{ github.run_attempt }}" >> "$GITHUB_ENV"
+          echo "inputs: source_ref=$IN_SOURCE_REF build=$IN_BUILD_NUMBER version=$IN_APP_VERSION bundle_id=$IN_BUNDLE_ID min_ios=$IN_MIN_IOS"
+
+      - name: Checkout pinned I1 source with submodules
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.OGMD_SOURCE_REPO }}
+          ref: ${{ inputs.source_ref }}
+          path: src
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Set up Go 1.27.1
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.1"
+          cache: false
+
+      - name: Host facts, iOS SDK, paths and evidence directory
+        shell: bash
+        env:
+          IN_SOURCE_REF: ${{ inputs.source_ref }}
+        run: |
+          set -euo pipefail
+          EVIDENCE="$RUNNER_TEMP/ogmd-ios-evidence"
+          mkdir -p "$EVIDENCE"
+          {
+            echo "EVIDENCE=$EVIDENCE"
+            echo "DEP_ROOT=$RUNNER_TEMP/ogmd-ios-deps"
+            echo "OGMD_BUILD_DIR=$RUNNER_TEMP/ogmd-ios-build"
+            echo "OGMD_IPA_PATH=$EVIDENCE/OGMD-iOS-I1-unsigned-b${{ inputs.build_number }}.ipa"
+          } >> "$GITHUB_ENV"
+          python3 ogmd/host_facts.py "$EVIDENCE" | tee "$EVIDENCE/host.stdout.txt"
+          SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
+          test -d "$SDK"
+          echo "IOS_SDK_PATH=$SDK" >> "$GITHUB_ENV"
+          xcrun --sdk iphoneos --show-sdk-version | tee "$EVIDENCE/ios-sdk-version.txt"
+          xcrun --sdk iphoneos --show-sdk-build-version 2>/dev/null | tee "$EVIDENCE/ios-sdk-build-version.txt" || true
+          python3 - "$EVIDENCE/host.json" <<'PY'
+          import json, os, sys
+          h = json.load(open(sys.argv[1], encoding="utf-8"))
+          assert h.get("source_commit") == os.environ["IN_SOURCE_REF"], (h.get("source_commit"), os.environ["IN_SOURCE_REF"])
+          assert h.get("ios_sdk_version"), "ios_sdk_version missing"
+          assert h.get("ios_sdk_path") and h["ios_sdk_path"].startswith("/"), h.get("ios_sdk_path")
+          print("host ok: source_commit=%s ios_sdk=%s" % (h["source_commit"], h["ios_sdk_version"]))
+          PY
+
+      - name: Ensure pkg-config is available (real pkgconf; no host macOS modules are used later)
+        shell: bash
+        run: |
+          set -euo pipefail
+          EVIDENCE="$RUNNER_TEMP/ogmd-ios-evidence"
+          if ! command -v pkg-config >/dev/null 2>&1; then
+            if ! command -v pkgconf >/dev/null 2>&1; then
+              brew install pkgconf
+            fi
+            if ! command -v pkg-config >/dev/null 2>&1; then
+              mkdir -p "$RUNNER_TEMP/pkg-config-bin"
+              ln -sf "$(command -v pkgconf)" "$RUNNER_TEMP/pkg-config-bin/pkg-config"
+              echo "$RUNNER_TEMP/pkg-config-bin" >> "$GITHUB_PATH"
+              export PATH="$RUNNER_TEMP/pkg-config-bin:$PATH"
+            fi
+          fi
+          command -v pkg-config
+          pkg-config --version | tee "$EVIDENCE/pkg-config-version.txt"
+
+      - name: Compute previous private iOS build number and refuse a reused tag
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.OGMD_INPUT_TOKEN }}
+          TARGET_BUILD_NUMBER: ${{ inputs.build_number }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' >> "$GITHUB_ENV"
+          import json, os, re, subprocess
+          out = subprocess.check_output(
+              ["gh", "release", "list", "-R", os.environ["OGMD_INPUT_REPO"],
+               "--limit", "100", "--json", "tagName"], text=True)
+          tags = [x["tagName"] for x in json.loads(out)]
+          nums = [int(m.group(1)) for t in tags for m in [re.match(r"ogmd-ios-i1-b(\d+)-a\d+$", t)] if m]
+          prev = max(nums) if nums else 0
+          print(f"PREVIOUS_IOS_BUILD={prev}")
+          PY
+          echo "previous_ios_build=$PREVIOUS_IOS_BUILD"
+          if [ "$PREVIOUS_IOS_BUILD" -ge "$TARGET_BUILD_NUMBER" ]; then
+            echo "build_number $TARGET_BUILD_NUMBER must exceed previous $PREVIOUS_IOS_BUILD" >&2
+            exit 1
+          fi
+          if gh release view "$OGMD_IOS_TAG" -R "$OGMD_INPUT_REPO" >/dev/null 2>&1; then
+            echo "private release tag already exists: $OGMD_IOS_TAG" >&2
+            exit 1
+          fi
+
+      - name: Download and verify private build inputs
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.OGMD_INPUT_TOKEN }}
+          OGMD_INPUT_TAG: ${{ inputs.input_tag }}
+        run: |
+          set -euo pipefail
+          EVIDENCE="$RUNNER_TEMP/ogmd-ios-evidence"
+          IN="$RUNNER_TEMP/ogmd-input"
+          rm -rf "$IN"
+          mkdir -p "$IN/dl" "$IN/parts" "$IN/game"
+          gh release download "$OGMD_INPUT_TAG" --repo "$OGMD_INPUT_REPO" \
+            --pattern "ogmd-input.zip" --dir "$IN/dl" --clobber
+          printf '%s  %s\n' "$OGMD_INPUT_ZIP_SHA256" "$IN/dl/ogmd-input.zip" | shasum -a 256 -c -
+          unzip -q "$IN/dl/ogmd-input.zip" -d "$IN"
+          for part in aa bb cc dd; do
+            gh release download "$OGMD_INPUT_TAG" --repo "$OGMD_INPUT_REPO" \
+              --pattern "GameData.zip.part-$part" --dir "$IN/parts" --clobber
+          done
+          cat "$IN/parts/GameData.zip.part-aa" "$IN/parts/GameData.zip.part-bb" \
+              "$IN/parts/GameData.zip.part-cc" "$IN/parts/GameData.zip.part-dd" > "$IN/GameData.zip"
+          test "$(stat -f%z "$IN/GameData.zip")" -eq "$OGMD_GAMEDATA_BYTES"
+          printf '%s  %s\n' "$OGMD_GAMEDATA_SHA256" "$IN/GameData.zip" | shasum -a 256 -c -
+          unzip -q "$IN/GameData.zip" 'app0/*' -d "$IN/game"
+          rm -rf "$IN/parts" "$IN/GameData.zip" "$IN/dl"
+          test "$(find "$IN/game/app0" -type f | wc -l | tr -d ' ')" -eq 17
+          test -f "$IN/game/app0/sce_sys/param.sfo"
+          test -f "$IN/uroot/eboot.bin"
+          shasum -a 256 "$IN/uroot/eboot.bin" "$IN/uroot/sce_module/libc.prx" \
+            "$IN/uroot/sce_module/libSceFios2.prx" "$IN/uroot/sce_module/libSceNpToolkit.prx" \
+            "$IN/guest_image.bin" | tee "$EVIDENCE/input-verification.txt"
+          printf '%s  %s\n' "$OGMD_GUEST_IMAGE_SHA256" "$IN/guest_image.bin" | shasum -a 256 -c -
+          test "$(stat -f%z "$IN/guest_image.bin")" -eq "$OGMD_GUEST_IMAGE_BYTES"
+
+      - name: Build iPhoneOS arm64 static dependencies (zstd, FreeType, FFmpeg, curl, GCN, SPIRV-Cross, atrac9)
+        shell: bash
+        env:
+          OGMD_IOS_DEPS_JOBS: "3"
+          IN_BUNDLE_ID: ${{ inputs.bundle_id }}
+        run: |
+          set -euo pipefail
+          EVIDENCE="$RUNNER_TEMP/ogmd-ios-evidence"
+          bash ogmd/build_ios_deps.sh \
+            "$GITHUB_WORKSPACE/src" "$DEP_ROOT/work" "$DEP_ROOT/prefix" \
+            "$EVIDENCE/ios-deps-manifest.json" 2>&1 | tee "$EVIDENCE/deps-build.log"
+          mkdir -p "$EVIDENCE/deps-logs"
+          cp "$DEP_ROOT/work/logs/"*.log "$EVIDENCE/deps-logs/"
+          SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
+          {
+            echo "PS4RECOMP_IOS_INCLUDES=$DEP_ROOT/prefix/include"
+            echo "PS4RECOMP_IOS_LIBDIR=$DEP_ROOT/prefix/lib"
+            echo "PKG_CONFIG_LIBDIR=$DEP_ROOT/prefix/lib/pkgconfig"
+            echo "PKG_CONFIG_PATH="
+            echo "PKG_CONFIG_SYSROOT_DIR="
+            echo "IPHONEOS_SDKROOT=$SDK"
+            echo "PS4RECOMP_IOS_BUNDLE_ID=$IN_BUNDLE_ID"
+          } >> "$GITHUB_ENV"
+          echo "--- CLI env for the next steps ---"
+          echo "PS4RECOMP_IOS_INCLUDES=$DEP_ROOT/prefix/include"
+          echo "PS4RECOMP_IOS_LIBDIR=$DEP_ROOT/prefix/lib"
+          echo "PKG_CONFIG_LIBDIR=$DEP_ROOT/prefix/lib/pkgconfig (PKG_CONFIG_PATH empty)"
+          echo "IPHONEOS_SDKROOT=$SDK"
+          echo "PS4RECOMP_IOS_BUNDLE_ID=$IN_BUNDLE_ID"
+
+      - name: Build host ps4-recomp generator from the I1 commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          EVIDENCE="$RUNNER_TEMP/ogmd-ios-evidence"
+          cd "$GITHUB_WORKSPACE/src"
+          go version | tee "$EVIDENCE/host-go-version.txt"
+          go build -ldflags="-s -w" -o bin/ps4-recomp ./cmd/ps4-recomp 2>&1 | tee "$EVIDENCE/generator-build.log"
+          ./bin/ps4-recomp version | tee "$EVIDENCE/generator-version.txt" || true
+          shasum -a 256 bin/ps4-recomp | tee "$EVIDENCE/ps4-recomp.sha256"
+          file bin/ps4-recomp | tee -a "$EVIDENCE/ps4-recomp.sha256"
+
+      - name: Generate, compile and link -target ios (expect 688 units -> eboot.app)
+        shell: bash
+        run: |
+          set -euo pipefail
+          EVIDENCE="$RUNNER_TEMP/ogmd-ios-evidence"
+          cd "$GITHUB_WORKSPACE/src"
+          rm -rf "$OGMD_BUILD_DIR"
+          ./bin/ps4-recomp -target ios -compile=true -j 3 \
+            -app-dir "$RUNNER_TEMP/ogmd-input/game/app0" \
+            -e "$RUNNER_TEMP/ogmd-input/uroot/eboot.bin" \
+            -o "$OGMD_BUILD_DIR" 2>&1 | tee "$EVIDENCE/build.log"
+          test -d "$OGMD_BUILD_DIR/eboot.app"
+          test -f "$OGMD_BUILD_DIR/eboot.app/eboot"
+          cp "$OGMD_BUILD_DIR/build.ninja" "$EVIDENCE/build.ninja"
+          cp "$OGMD_BUILD_DIR/main.c" "$EVIDENCE/generated-main.c"
+          cp "$OGMD_BUILD_DIR/hle_report.txt" "$EVIDENCE/hle_report.txt"
+          python3 ogmd/summarize_ios_build.py "$EVIDENCE/build.log" "$EVIDENCE/ios-build-summary.json" \
+            --expect-emitted 688 --expect-asm 250 --expect-c 438 --expect-compile-total 689 \
+            | tee "$EVIDENCE/ios-build-summary.txt"
+          python3 ogmd/check_ios_build_plan.py --build-ninja "$EVIDENCE/build.ninja" \
+            --main-c "$EVIDENCE/generated-main.c" --json "$EVIDENCE/ios-build-plan.json" \
+            --expect-total 688 --expect-c 413 \
+            | tee "$EVIDENCE/ios-build-plan.txt"
+
+      - name: Normalize Info.plist build identity (CFBundleVersion / CFBundleShortVersionString)
+        shell: bash
+        env:
+          IN_APP_VERSION: ${{ inputs.app_version }}
+          IN_BUILD_NUMBER: ${{ inputs.build_number }}
+          IN_BUNDLE_ID: ${{ inputs.bundle_id }}
+        run: |
+          set -euo pipefail
+          EVIDENCE="$RUNNER_TEMP/ogmd-ios-evidence"
+          PLIST="$OGMD_BUILD_DIR/eboot.app/Info.plist"
+          cp "$PLIST" "$EVIDENCE/Info.plist.cli-original"
+          python3 ogmd/normalize_ios_plist.py "$PLIST" \
+            --version "$IN_APP_VERSION" --build "$IN_BUILD_NUMBER" --bundle-id "$IN_BUNDLE_ID" \
+            --log "$EVIDENCE/plist-normalization.txt"
+          plutil -lint "$PLIST"
+
+      - name: Native iOS bundle checks (Mach-O arm64/iOS, system dylibs only, plist, guest image)
+        shell: bash
+        env:
+          IN_MIN_IOS: ${{ inputs.min_ios }}
+        run: |
+          set -euo pipefail
+          EVIDENCE="$RUNNER_TEMP/ogmd-ios-evidence"
+          APP="$OGMD_BUILD_DIR/eboot.app"
+          python3 ogmd/check_ios_bundle.py --app "$APP" \
+            --json "$EVIDENCE/ios-bundle-check.json" \
+            --expected-min-os "$IN_MIN_IOS" --expect-executable eboot \
+            --expect-guest-image-bytes "$OGMD_GUEST_IMAGE_BYTES" \
+            --expect-guest-image-sha256 "$OGMD_GUEST_IMAGE_SHA256" \
+            --require-exact-files | tee "$EVIDENCE/ios-bundle-check.txt"
+          cp "$APP/Info.plist" "$EVIDENCE/Info.plist"
+
+      - name: Package Payload/eboot.app into the unsigned IPA
+        shell: bash
+        run: |
+          set -euo pipefail
+          EVIDENCE="$RUNNER_TEMP/ogmd-ios-evidence"
+          STAGE="$RUNNER_TEMP/ogmd-ios-ipa-stage"
+          rm -rf "$STAGE"
+          mkdir -p "$STAGE/Payload"
+          cp -R "$OGMD_BUILD_DIR/eboot.app" "$STAGE/Payload/eboot.app"
+          ( cd "$STAGE" && zip -q -r "$OGMD_IPA_PATH" Payload )
+          test -f "$OGMD_IPA_PATH"
+          shasum -a 256 "$OGMD_IPA_PATH" | tee "$EVIDENCE/ipa.sha256"
+          stat -f '%z' "$OGMD_IPA_PATH" | tee "$EVIDENCE/ipa.bytes.txt"
+
+      - name: IPA content gate (unsigned, Payload-only, arm64, Info.plist, build number, guest image)
+        shell: bash
+        env:
+          IN_BUNDLE_ID: ${{ inputs.bundle_id }}
+          IN_APP_VERSION: ${{ inputs.app_version }}
+          IN_BUILD_NUMBER: ${{ inputs.build_number }}
+          IN_MIN_IOS: ${{ inputs.min_ios }}
+        run: |
+          set -euo pipefail
+          EVIDENCE="$RUNNER_TEMP/ogmd-ios-evidence"
+          python3 ogmd/check_release_ipa.py "$OGMD_IPA_PATH" \
+            --json "$EVIDENCE/ipa-gate.json" \
+            --expect-bundle-id "$IN_BUNDLE_ID" \
+            --expect-version "$IN_APP_VERSION" \
+            --expect-build "$IN_BUILD_NUMBER" \
+            --expect-min-os "$IN_MIN_IOS" \
+            --previous-build-number "$PREVIOUS_IOS_BUILD" \
+            --guest-image-bytes "$OGMD_GUEST_IMAGE_BYTES" \
+            --guest-image-sha256 "$OGMD_GUEST_IMAGE_SHA256" \
+            --require-exact-app-files 2>&1 | tee "$EVIDENCE/ipa-gate.txt"
+
+      - name: Extract IPA and re-run the bundle checks on the delivered bytes
+        shell: bash
+        env:
+          IN_MIN_IOS: ${{ inputs.min_ios }}
+        run: |
+          set -euo pipefail
+          EVIDENCE="$RUNNER_TEMP/ogmd-ios-evidence"
+          EX="$RUNNER_TEMP/ogmd-ios-ipa-extracted"
+          rm -rf "$EX"
+          python3 - "$OGMD_IPA_PATH" "$EX" <<'PY'
+          import sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              z.extractall(sys.argv[2])
+          PY
+          APP2="$EX/Payload/eboot.app"
+          test -d "$APP2"
+          diff -r "$OGMD_BUILD_DIR/eboot.app" "$APP2" | tee "$EVIDENCE/ipa-extracted-vs-build.diff.txt"
+          ( cd "$EX" && find . -type f | sort ) | tee "$EVIDENCE/ipa-extracted-files.txt"
+          python3 ogmd/check_ios_bundle.py --app "$APP2" \
+            --json "$EVIDENCE/ios-bundle-check-extracted.json" \
+            --expected-min-os "$IN_MIN_IOS" --expect-executable eboot \
+            --expect-guest-image-bytes "$OGMD_GUEST_IMAGE_BYTES" \
+            --expect-guest-image-sha256 "$OGMD_GUEST_IMAGE_SHA256" \
+            --require-exact-files | tee "$EVIDENCE/ios-bundle-check-extracted.txt"
+
+      - name: Publish unsigned IPA + evidence to the private release, then upload the manifest
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.OGMD_INPUT_TOKEN }}
+          IN_BUNDLE_ID: ${{ inputs.bundle_id }}
+          IN_APP_VERSION: ${{ inputs.app_version }}
+          IN_BUILD_NUMBER: ${{ inputs.build_number }}
+          IN_MIN_IOS: ${{ inputs.min_ios }}
+          IN_SOURCE_REF: ${{ inputs.source_ref }}
+        run: |
+          set -euo pipefail
+          EVIDENCE="$RUNNER_TEMP/ogmd-ios-evidence"
+          REPO="$OGMD_INPUT_REPO"
+          TAG="$OGMD_IOS_TAG"
+          IPA="$OGMD_IPA_PATH"
+          ZIP="$RUNNER_TEMP/ogmd-ios-i1-evidence-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.zip"
+          rm -f "$ZIP"
+          ( cd "$EVIDENCE" && zip -q -r "$ZIP" . -x "$(basename "$IPA")" )
+          shasum -a 256 "$ZIP" | tee "$RUNNER_TEMP/ios-evidence-zip.sha256"
+          gh release create "$TAG" -R "$REPO" \
+            --title "OGMD iOS I1 unsigned IPA b${IN_BUILD_NUMBER} (${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT})" \
+            --notes "Private: unsigned iOS arm64 I1 IPA + build evidence. Do not redistribute. Run ${GITHUB_RUN_ID} attempt ${GITHUB_RUN_ATTEMPT}; source ${IN_SOURCE_REF}." \
+            "$IPA" "$ZIP"
+          for _ in $(seq 1 30); do
+            if ! gh api "repos/$REPO/releases/tags/$TAG" > "$RUNNER_TEMP/private-release.json"; then
+              sleep 2
+              continue
+            fi
+            if python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); n=sys.argv[2]; a=[x for x in d.get("assets",[]) if x.get("name")==n and x.get("state")=="uploaded" and x.get("digest")]; raise SystemExit(0 if a else 1)' "$RUNNER_TEMP/private-release.json" "$(basename "$IPA")"; then
+              break
+            fi
+            sleep 2
+          done
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > "$RUNNER_TEMP/run.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" > "$RUNNER_TEMP/jobs.json"
+          python3 ogmd/build_ios_manifest.py "$EVIDENCE" "$RUNNER_TEMP/submission-manifest.json" \
+            --ipa "$IPA" --ipa-asset-name "$(basename "$IPA")" \
+            --evidence-zip "$ZIP" --evidence-asset-name "$(basename "$ZIP")" \
+            --release-json "$RUNNER_TEMP/private-release.json" \
+            --run-json "$RUNNER_TEMP/run.json" --jobs-json "$RUNNER_TEMP/jobs.json" \
+            --private-repo "$REPO" --public-repo "$GITHUB_REPOSITORY" --release-tag "$TAG" \
+            --bundle-id "$IN_BUNDLE_ID" --version "$IN_APP_VERSION" \
+            --build "$IN_BUILD_NUMBER" --min-ios "$IN_MIN_IOS"
+          gh release upload "$TAG" "$RUNNER_TEMP/submission-manifest.json" -R "$REPO" --clobber
+          cp "$RUNNER_TEMP/submission-manifest.json" "$EVIDENCE/submission-manifest.json"
+          gh release view "$TAG" -R "$REPO" --json url,tagName,isDraft,isPrerelease,assets \
+            --jq '{url,tagName,isDraft,isPrerelease,assets:[.assets[]|{name,size,digest,state}]}' \
+            > "$RUNNER_TEMP/final-release-view.json"
+          cat "$RUNNER_TEMP/final-release-view.json"
+          {
+            echo "## OGMD iOS I1 (unsigned)"
+            echo "- run: ${GITHUB_RUN_ID} attempt ${GITHUB_RUN_ATTEMPT}"
+            echo "- private release: https://github.com/$REPO/releases/tag/$TAG"
+            echo "- IPA: $(basename "$IPA") $(stat -f%z "$IPA") bytes sha256 $(shasum -a 256 "$IPA" | cut -d' ' -f1)"
+            echo "- evidence zip: $(basename "$ZIP") $(stat -f%z "$ZIP") bytes"
+            echo "- gate: $EVIDENCE/ipa-gate.txt"
+          } >> "$GITHUB_STEP_SUMMARY"
