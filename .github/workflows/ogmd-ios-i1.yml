@@ -288,10 +288,10 @@ jobs:
           cp "$OGMD_BUILD_DIR/build.ninja" "$EVIDENCE/build.ninja"
           cp "$OGMD_BUILD_DIR/main.c" "$EVIDENCE/generated-main.c"
           cp "$OGMD_BUILD_DIR/hle_report.txt" "$EVIDENCE/hle_report.txt"
-          python3 ogmd/summarize_ios_build.py "$EVIDENCE/build.log" "$EVIDENCE/ios-build-summary.json" \
+          python3 "$GITHUB_WORKSPACE/ogmd/summarize_ios_build.py" "$EVIDENCE/build.log" "$EVIDENCE/ios-build-summary.json" \
             --expect-emitted 688 --expect-asm 250 --expect-c 438 --expect-compile-total 689 \
             | tee "$EVIDENCE/ios-build-summary.txt"
-          python3 ogmd/check_ios_build_plan.py --build-ninja "$EVIDENCE/build.ninja" \
+          python3 "$GITHUB_WORKSPACE/ogmd/check_ios_build_plan.py" --build-ninja "$EVIDENCE/build.ninja" \
             --main-c "$EVIDENCE/generated-main.c" --json "$EVIDENCE/ios-build-plan.json" \
             --expect-total 688 --expect-c 413 \
             | tee "$EVIDENCE/ios-build-plan.txt"
