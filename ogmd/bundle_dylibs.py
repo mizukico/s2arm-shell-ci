@@ -231,8 +231,9 @@ def main() -> int:
     if any(x["exit_code"] != 0 for x in codesign_verify):
         raise SystemExit(json.dumps({"codesign_verify_failed": codesign_verify}, indent=2))
 
-    (evidence / "otool-L-ps4_app.txt").write_text(run(["otool", "-L", str(out_exe)]).stdout, encoding="utf-8")
-    (evidence / "otool-l-ps4_app.txt").write_text(run(["otool", "-l", str(out_exe)]).stdout, encoding="utf-8")
+    # Avoid file names that differ only by case: the zip is also unpacked on Windows.
+    (evidence / "otool-deps-ps4_app.txt").write_text(run(["otool", "-L", str(out_exe)]).stdout, encoding="utf-8")
+    (evidence / "otool-load-commands-ps4_app.txt").write_text(run(["otool", "-l", str(out_exe)]).stdout, encoding="utf-8")
     lines = []
     for target in targets:
         lines.append(f"=== {target.name}")
@@ -243,7 +244,7 @@ def main() -> int:
         lines.append(f"=== {target.name}")
         lines.extend(run(["otool", "-L", str(target)]).stdout.splitlines())
         lines.append("")
-    (evidence / "otool-L-bundled-dylibs.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    (evidence / "otool-deps-bundled-dylibs.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
     (evidence / "codesign-dv-ps4_app.txt").write_text(
         run(["codesign", "-dv", "--verbose=4", str(out_exe)]).stderr, encoding="utf-8")
     verify_text = "\n".join(

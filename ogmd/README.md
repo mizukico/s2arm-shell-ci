@@ -50,8 +50,8 @@ to `@rpath/<basename>`, adds `@executable_path` to the executable and `@loader_p
 dylib, then ad-hoc signs every dylib and the executable. It fails if any absolute non-system
 dependency remains or if `codesign --verify` fails. Evidence includes:
 
-- `otool-L-ps4_app.txt`, `otool-l-ps4_app.txt`, `otool-rpaths.txt`,
-  `otool-L-bundled-dylibs.txt`
+- `otool-deps-ps4_app.txt` (`otool -L`), `otool-load-commands-ps4_app.txt`
+  (`otool -l`), `otool-rpaths.txt`, `otool-deps-bundled-dylibs.txt`
 - `codesign-dv-ps4_app.txt`, `codesign-verify.txt`
 - `bundle-manifest.json` and `bundle-sha256.txt`
 
@@ -89,7 +89,9 @@ outside both the build and evidence directories. The data root and guest image a
   `resource.RUSAGE_CHILDREN`) and every screenshot's size/H×W/SHA-256.
 - `.ips` files are scanned in `~/Library/Logs/DiagnosticReports` and
   `/Library/Logs/DiagnosticReports`; `ips-scan.json` records the result (with any new report
-  copied to `ips/`).
+  named for `ps4_app`/`ogmd` copied to `ips/`). New system reports from unrelated processes
+  are listed separately as `new_unrelated_ips`; the verdict is
+  `clean_no_ps4_app_ips` when none of the new reports is related to the runtime.
 - The runtime perf counter is **guest present submission cadence**, not a display FPS.
   `[metal-screen] present:` showed `displayed 0` because `presentedTime` is zero on this
   virtual runner; that means displayed timing was not measured, **not** that 12,000 frames

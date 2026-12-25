@@ -44,6 +44,8 @@ def main() -> int:
     run = json.loads(Path(args.run_json).read_text(encoding="utf-8"))
     jobs_doc = json.loads(Path(args.jobs_json).read_text(encoding="utf-8"))
     host = read_json(evidence / "host.json", {})
+    metal_device = (evidence / "metal-device.txt").read_text(encoding="utf-8").strip() \
+        if (evidence / "metal-device.txt").exists() else None
     index = read_json(evidence / "files-index.json", {"files": []})
     provenance = read_json(evidence / "input-provenance.json", {})
     primary = read_json(evidence / "run_report.json", {}) or {}
@@ -75,11 +77,11 @@ def main() -> int:
     logs = []
     for rel in ("build.log", "generate.log", "generator-build.log", "run.log",
                 "run_report.json", "quit_probe/run.log", "quit_probe/run_report.json",
-                "otool-L-ps4_app.txt", "otool-l-ps4_app.txt", "otool-rpaths.txt",
-                "otool-L-bundled-dylibs.txt", "codesign-dv-ps4_app.txt",
+                "otool-deps-ps4_app.txt", "otool-load-commands-ps4_app.txt", "otool-rpaths.txt",
+                "otool-deps-bundled-dylibs.txt", "codesign-dv-ps4_app.txt",
                 "codesign-verify.txt", "binary-hygiene.json", "ips-scan.json",
                 "source-snapshot.json", "generated-source.tar.zst.sha256",
-                "input-provenance.json"):
+                "input-provenance.json", "metal-device.txt"):
         if rel in files_by_path:
             logs.append({"file": rel, "bytes": files_by_path[rel]["bytes"],
                          "sha256": files_by_path[rel]["sha256"]})
@@ -174,6 +176,7 @@ def main() -> int:
         "ninja_version": host.get("ninja_version"),
         "python_version": host.get("python_version"),
         "displays_text": host.get("displays_text"),
+        "metal_device": metal_device,
     }
     evidence_files = list(index.get("files", []))
     files_index_path = evidence / "files-index.json"
@@ -259,8 +262,8 @@ def main() -> int:
             "dylib_count": bundle.get("dylib_count"),
             "total_bytes": bundle.get("total_bytes"),
             "manifest": "bundle-manifest.json",
-            "otool_L": "otool-L-ps4_app.txt",
-            "otool_l": "otool-l-ps4_app.txt",
+            "otool_deps": "otool-deps-ps4_app.txt",
+            "otool_load_commands": "otool-load-commands-ps4_app.txt",
             "rpaths": "otool-rpaths.txt",
             "codesign_dv": "codesign-dv-ps4_app.txt",
             "codesign_verify": "codesign-verify.txt",
@@ -270,8 +273,14 @@ def main() -> int:
         "quit_probe": quit_summary,
         "screenshots": screenshots,
         "logs": logs,
-        "ips_scan": {"new_ips_count": ips.get("new_ips_count"), "verdict": ips.get("verdict"),
-                     "file": "ips-scan.json"},
+        "ips_scan": {
+            "new_ips_count": ips.get("new_ips_count"),
+            "new_ps4_app_ips": ips.get("new_ps4_app_ips", []),
+            "new_unrelated_ips": ips.get("new_unrelated_ips", []),
+            "ps4_app_related_count": ips.get("ps4_app_related_count"),
+            "verdict": ips.get("verdict"),
+            "file": "ips-scan.json",
+        },
         "evidence_files": evidence_files,
         "measurement_notes": {
             "fps": "not a display frame rate; only guest present submission cadence",

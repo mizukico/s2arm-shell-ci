@@ -77,6 +77,15 @@ jobs:
           echo "EVIDENCE=$EVIDENCE" >> "$GITHUB_ENV"
           python3 ogmd/host_facts.py "$EVIDENCE" | tee "$EVIDENCE/host.stdout.txt"
 
+      - name: Query the Metal device used by the runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          EVIDENCE="$RUNNER_TEMP/ogmd-evidence"
+          clang -fobjc-arc -framework Foundation -framework Metal \
+            "$GITHUB_WORKSPACE/ogmd/metal_device.m" -o "$RUNNER_TEMP/ogmd-metal-device"
+          "$RUNNER_TEMP/ogmd-metal-device" | tee "$EVIDENCE/metal-device.txt"
+
       - name: Apply Darwin equeue/zstd patch to the pinned source
         shell: bash
         run: |
@@ -313,7 +322,7 @@ jobs:
             --evidence "$EVIDENCE" 2>&1 | tee "$EVIDENCE/bundle-build.log"
           python3 ogmd/check_binary_hygiene.py "$EVIDENCE/bundle/ps4_app" "$EVIDENCE"
           echo '--- otool -L bundle/ps4_app ---'
-          cat "$EVIDENCE/otool-L-ps4_app.txt"
+          cat "$EVIDENCE/otool-deps-ps4_app.txt"
           echo '--- bundle rpaths ---'
           cat "$EVIDENCE/otool-rpaths.txt"
           echo '--- codesign verify ---'
