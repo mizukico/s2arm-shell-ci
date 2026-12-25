@@ -1,0 +1,76 @@
+{
+  "schema": 1,
+  "source_pkg": {
+    "path": "F:\\download\\C-超级机器人大战og月之民中文CUSA04712升级A0101.pkg",
+    "bytes": 6668812288,
+    "sha256": "85842ec03320918fb6b3989b53dd221b1f0fc4f15bd936a6c06043ddd7060821",
+    "content_id": "HP0700-CUSA04712_00-SPRBWA25OGMD2016",
+    "content_type": "GD",
+    "flags": ["FIRST_PATCH", "PATCHGO", "GD_AC", "CUMULATIVE_PATCH"],
+    "probe": "PkgProbe.exe reported GetEkpfs (fake key): OK len 32; CheckPasscode(32 zeros): True",
+    "sfo_app_ver": "01.01",
+    "sfo_title_id": "CUSA04712",
+    "sfo_format_version": "01.00"
+  },
+  "extractor": {
+    "name": "LibOrbisPkg PkgTool",
+    "version": "0.2.0.0",
+    "lib_version": "0.2.0.0",
+    "source_repo": "https://github.com/maxton/LibOrbisPkg",
+    "source_commit": "643477263b2644e0803e0f58b8726ea4e3f3b7d4",
+    "source_commit_date": "2020-07-26T15:33:29-04:00",
+    "local_build": "dotnet SDK 10.0.404; csproj target-framework edits only; extraction logic at the commit above",
+    "binary": "LibOrbisPkg\\PkgTool\\bin\\Release\\net10.0\\PkgTool.exe",
+    "binary_sha256": "8dd153fa44bfb904c68b84139a0d8bf466d04482f8cf77a8aaf5ed7b7d40e8bf",
+    "library": "LibOrbisPkg\\PkgTool\\bin\\Release\\net10.0\\LibOrbisPkg.dll",
+    "library_sha256": "4d12451d0426515378442cb07a89cc7d4e1d1ec26aec9433533d0fe4eb397d88",
+    "reconstructed_original_command": "PkgTool.exe pkg_extract F:\\download\\C-超级机器人大战og月之民中文CUSA04712升级A0101.pkg F:\\DSH\\ogmd-ios-feasibility\\fpkg101-extract > fpkg101-extract.log 2>&1",
+    "original_log": "F:\\DSH\\ogmd-ios-feasibility\\fpkg101-extract.log",
+    "original_log_line": "Extracting in parallel...",
+    "original_capture_note": "the original run preserved only the single stdout line and the output tree; the verb and arguments follow from the PkgTool source and the tree layout, and a fresh extraction with the exact reextract command below reproduced all 11 files byte-for-byte",
+    "no_passcode": "the package reports a working fake EKPFS key and accepts 32 zero passcode characters, so no passcode option was needed",
+    "verb_usage": "pkg_extract [--verbose] [--passcode <32 chars>] input.pkg output_directory"
+  },
+  "reextract_verification": {
+    "date_utc": "2026-12-25T20:02:00Z",
+    "command": "F:\\DSH\\ogmd-ios-feasibility\\LibOrbisPkg\\PkgTool\\bin\\Release\\net10.0\\PkgTool.exe pkg_extract \"F:\\download\\C-超级机器人大战og月之民中文CUSA04712升级A0101.pkg\" E:\\ogmd-fpkg-reextract",
+    "exit_code": 0,
+    "stdout_first_line": "Extracting in parallel...",
+    "output_root": "E:\\ogmd-fpkg-reextract\\uroot",
+    "files": 11,
+    "bytes": 6668866744,
+    "compare": "all 11 files have identical relative path, byte size and SHA-256 to F:\\DSH\\ogmd-ios-feasibility\\fpkg101-extract\\uroot"
+  },
+  "original_tree": {
+    "path": "F:\\DSH\\ogmd-ios-feasibility\\fpkg101-extract\\uroot",
+    "files": 11,
+    "bytes": 6668866744,
+    "eboot": {
+      "path": "uroot\\eboot.bin",
+      "bytes": 16380015,
+      "sha256": "b2661bf6da6fabe2f92e426946ad230c4bc0d53ac2988f49a9db945db26b2097"
+    },
+    "sce_module": {
+      "libc.prx": {
+        "bytes": 923954,
+        "sha256": "e436eb5bd6bc6dd706edea917da1e52460ce760971b8f067149f479fd3410bfe"
+      },
+      "libSceFios2.prx": {
+        "bytes": 437289,
+        "sha256": "cf4f3e57d05df4cd22a54de08ff790d5aca979f02bd5ed5c70c10ac7f5f69410"
+      },
+      "libSceNpToolkit.prx": {
+        "bytes": 884213,
+        "sha256": "c0396cd40e1ce7120dde4ee6f599f1e153126e94c115744f45624664474acc98"
+      }
+    }
+  },
+  "android_data": {
+    "path": "E:\\BaiduSyncdisk\\GameData.zip",
+    "bytes": 7354608664,
+    "sha256": "f76143443bb7250f356482590b1f72c782cfe4988b91ca77588501c6aed28fc8",
+    "guest_image_sha256": "cb12486a8a2042d7cbfea7c76d07f6a7fc460d6f920a1c39895b4ebbb96c9156",
+    "app0_files": 17,
+    "app0_bytes": 7332876838
+  }
+}

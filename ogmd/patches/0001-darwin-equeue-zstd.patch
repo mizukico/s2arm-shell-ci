@@ -1,8 +1,8 @@
 diff --git a/pkg/cli/cli.go b/pkg/cli/cli.go
-index 9cd80a4..b5a62cf 100644
+index 8d46b4d..3c07ea0 100644
 --- a/pkg/cli/cli.go
 +++ b/pkg/cli/cli.go
-@@ -516,7 +516,10 @@ func Execute(args []string) (err error) {
+@@ -523,7 +523,10 @@ func Execute(args []string) (err error) {
  			}
  			return nil
  		}
@@ -14,7 +14,7 @@ index 9cd80a4..b5a62cf 100644
  			runtimeCFiles = append(runtimeCFiles, path)
  		}
  		return nil
-@@ -725,9 +728,29 @@ func finishBuild(ctx context.Context, ev *events.Writer, cfg *Config, targetBin,
+@@ -739,9 +742,29 @@ func finishBuild(ctx context.Context, ev *events.Writer, cfg *Config, targetBin,
  	return nil
  }
  
@@ -37,22 +37,22 @@ index 9cd80a4..b5a62cf 100644
 +	return cflags, libs
 +}
 +
- func generateNinjaBuild(cFiles []string, outDir string, includeDirs []string, targetBin string, optLevel string, asan, debug bool) error {
+ func generateNinjaBuild(cFiles []string, outDir string, includeDirs []string, targetBin string, optLevel string, asan, debug bool, abi target.ABI) error {
  	ftCflags, ftLibs := findFreeType()
  	ffCflags, ffLibs := findFFmpeg()
 +	zsCflags, zsLibs := findZstd()
  
  	var sb strings.Builder
  	sb.WriteString("ninja_required_version = 1.5\n\n")
-@@ -744,6 +767,7 @@ func generateNinjaBuild(cFiles []string, outDir string, includeDirs []string, ta
+@@ -758,6 +781,7 @@ func generateNinjaBuild(cFiles []string, outDir string, includeDirs []string, ta
  	}
  	incFlags = append(incFlags, ftCflags...)
  	incFlags = append(incFlags, ffCflags...)
 +	incFlags = append(incFlags, zsCflags...)
  
- 	hasAsm := false
- 	for _, f := range cFiles {
-@@ -837,6 +861,7 @@ func generateNinjaBuild(cFiles []string, outDir string, includeDirs []string, ta
+ 	hasAsm := hasAssemblySource(cFiles)
+ 
+@@ -836,6 +860,7 @@ func generateNinjaBuild(cFiles []string, outDir string, includeDirs []string, ta
  	}
  	ldflags = append(ldflags, ftLibs...)
  	ldflags = append(ldflags, ffLibs...)

@@ -1,9 +1,11 @@
 name: ogmd-macos-p1
 
-# P1 for the OGMD PS4 -> iOS port: prove that the pinned PS4Recomp source builds
-# for Apple Silicon macOS with the Metal backend and can launch the 1.01 AOT image.
-# No game-derived data is committed to this public repository. The private release
-# named below is fetched with the OGMD_INPUT_TOKEN secret into $RUNNER_TEMP only.
+# P1 for the OGMD PS4 -> iOS port: build the pinned I0-fixed PS4Recomp source on macOS
+# arm64, make a self-contained bundle, launch it with Metal 3, and upload all game-derived
+# evidence only to the PRIVATE repo mizukico/ogmd-ios-build.
+#
+# The public helper repo only holds workflow/scripts/patches. No generated code, binary,
+# screenshot or game input is ever uploaded to this repository's Actions artifacts.
 on:
   workflow_dispatch:
     inputs:
@@ -13,9 +15,14 @@ on:
         default: "ogmd-input-20261226"
         type: string
       run_seconds:
-        description: "Seconds to let ps4_app run before the evidence capture stops it"
+        description: "Seconds for the primary Metal capture (clean-env, non-build cwd)"
         required: true
         default: "240"
+        type: string
+      quit_after_s:
+        description: "PS4_GNM_QUIT_AFTER_S seconds for the normal-exit probe"
+        required: true
+        default: "45"
         type: string
 
 permissions:
@@ -31,12 +38,13 @@ env:
   OGMD_GAMEDATA_SHA256: "f76143443bb7250f356482590b1f72c782cfe4988b91ca77588501c6aed28fc8"
   OGMD_GAMEDATA_BYTES: "7354608664"
   OGMD_APP0_BYTES: "7332876838"
-  OGMD_SOURCE_REPO: "Audrey-cn/srwog-md-android"
-  OGMD_SOURCE_REF: "25343f333cb2cd31ddc4f30e02c53f3323657b10"
+  OGMD_SOURCE_REPO: "mizukico/srwog-md-android"
+  OGMD_SOURCE_REF: "b45668d329fd28e57ba4a94e1a1dcd7f0993597b"
+  OGMD_PRIVATE_TAG: "ogmd-p1-private-${{ github.run_id }}-${{ github.run_attempt }}"
 
 jobs:
   macos-arm64:
-    name: Build and launch OGMD on macOS arm64
+    name: Build, bundle, launch and privately archive OGMD on macOS arm64
     runs-on: xcode-27
     timeout-minutes: 300
     steps:
@@ -45,7 +53,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Checkout pinned srwog-md-android with submodules
+      - name: Checkout pinned source (I0 fixes) with submodules
         uses: actions/checkout@v4
         with:
           repository: ${{ env.OGMD_SOURCE_REPO }}
@@ -60,49 +68,31 @@ jobs:
           go-version: "1.27.1"
           cache: false
 
-      - name: Host facts and evidence directory
+      - name: Host facts, toolchain and evidence directory
         shell: bash
         run: |
           set -euo pipefail
           EVIDENCE="$RUNNER_TEMP/ogmd-evidence"
           mkdir -p "$EVIDENCE/screenshots"
           echo "EVIDENCE=$EVIDENCE" >> "$GITHUB_ENV"
-          {
-            echo "workflow_sha=$GITHUB_SHA"
-            echo "source_commit=$(git -C "$GITHUB_WORKSPACE/src" rev-parse HEAD)"
-            echo "started_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-            sw_vers
-            uname -a
-            echo "cpu=$(sysctl -n machdep.cpu.brand_string 2>/dev/null || true)"
-            echo "ncpu=$(sysctl -n hw.ncpu)"
-            echo "mem_bytes=$(sysctl -n hw.memsize)"
-            df -h / "$RUNNER_TEMP"
-            echo "xcode_select=$(xcode-select -p)"
-            xcodebuild -version
-            clang --version | head -1
-            go version
-            cmake --version | head -1
-            ninja --version
-            python3 --version
-          } | tee "$EVIDENCE/host.txt"
-          cp "$EVIDENCE/host.txt" "$RUNNER_TEMP/host.txt"
+          python3 ogmd/host_facts.py "$EVIDENCE" | tee "$EVIDENCE/host.stdout.txt"
 
-      - name: Apply pinned-source patches for the Darwin build
+      - name: Apply Darwin equeue/zstd patch to the pinned source
         shell: bash
         run: |
           set -euo pipefail
+          EVIDENCE="$RUNNER_TEMP/ogmd-evidence"
+          PATCH="$GITHUB_WORKSPACE/ogmd/patches/0001-darwin-equeue-zstd.patch"
+          git -C "$GITHUB_WORKSPACE/src" apply --check "$PATCH"
+          git -C "$GITHUB_WORKSPACE/src" apply "$PATCH"
           {
+            echo "source_repo=$OGMD_SOURCE_REPO"
+            echo "source_commit=$(git -C "$GITHUB_WORKSPACE/src" rev-parse HEAD)"
+            echo "patch=$(basename "$PATCH")"
+            echo "patch_sha256=$(shasum -a 256 "$PATCH" | awk '{print $1}')"
             git -C "$GITHUB_WORKSPACE/src" diff --stat
-            for name in \
-              0001-guard-android-logcat.patch \
-              0002-darwin-runtime-selection-zstd.patch; do
-              PATCH="$GITHUB_WORKSPACE/ogmd/patches/$name"
-              git -C "$GITHUB_WORKSPACE/src" apply --check "$PATCH"
-              git -C "$GITHUB_WORKSPACE/src" apply "$PATCH"
-              echo "patch_sha256=$name $(shasum -a 256 "$PATCH" | awk '{print $1}')"
-            done
-            git -C "$GITHUB_WORKSPACE/src" diff --stat
-          } | tee "$RUNNER_TEMP/ogmd-evidence/source-patch.txt"
+          } | tee "$EVIDENCE/source-patch.txt"
+          cp "$GITHUB_WORKSPACE/ogmd/input-provenance.json" "$EVIDENCE/input-provenance.json"
 
       - name: Download and verify private build inputs
         shell: bash
@@ -111,6 +101,7 @@ jobs:
           OGMD_INPUT_TAG: ${{ inputs.input_tag }}
         run: |
           set -euo pipefail
+          EVIDENCE="$RUNNER_TEMP/ogmd-evidence"
           IN="$RUNNER_TEMP/ogmd-input"
           mkdir -p "$IN/dl" "$IN/parts" "$IN/game"
 
@@ -182,7 +173,7 @@ jobs:
             src/3rdparty/gcn-recompiler/libgcn_recompiler.a
             src/3rdparty/spirv-cross/libspirv-cross.a
             src/3rdparty/libatrac9/libatrac9.a
-          key: ogmd-ps4recomp-darwin-arm64-25343f3-xcode27-p1-v3
+          key: ogmd-ps4recomp-darwin-arm64-b45668d-p1-v4
 
       - name: Build ps4-recomp generator and static shader libraries
         if: steps.cache-ps4recomp.outputs.cache-hit != 'true'
@@ -203,12 +194,13 @@ jobs:
             src/3rdparty/gcn-recompiler/libgcn_recompiler.a
             src/3rdparty/spirv-cross/libspirv-cross.a
             src/3rdparty/libatrac9/libatrac9.a
-          key: ogmd-ps4recomp-darwin-arm64-25343f3-xcode27-p1-v3
+          key: ogmd-ps4recomp-darwin-arm64-b45668d-p1-v4
 
-      - name: Install FreeType, FFmpeg and Zstd for the generated runtime
+      - name: Record generator, install runtime dependencies
         shell: bash
         run: |
           set -euo pipefail
+          EVIDENCE="$RUNNER_TEMP/ogmd-evidence"
           export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1
           test -x "$GITHUB_WORKSPACE/src/bin/ps4-recomp"
           for lib in \
@@ -217,6 +209,11 @@ jobs:
             "$GITHUB_WORKSPACE/src/3rdparty/libatrac9/libatrac9.a"; do
             test -f "$lib"
           done
+          shasum -a 256 "$GITHUB_WORKSPACE/src/bin/ps4-recomp" \
+            | awk '{print $1 "  ps4-recomp"}' | tee "$EVIDENCE/ps4-recomp.sha256"
+          "$GITHUB_WORKSPACE/src/bin/ps4-recomp" version > "$EVIDENCE/generator-version.txt" 2>&1 || true
+          cat "$EVIDENCE/generator-version.txt"
+
           if ! command -v pkg-config >/dev/null 2>&1; then
             if ! command -v pkgconf >/dev/null 2>&1; then
               brew install pkgconf
@@ -233,14 +230,14 @@ jobs:
               brew install "$formula"
             fi
           done
-          pkg-config --modversion freetype2
-          pkg-config --modversion libavcodec
-          pkg-config --modversion libzstd
-          pkg-config --cflags --libs freetype2 | tee "$RUNNER_TEMP/ogmd-evidence/pkg-config-freetype.txt"
-          pkg-config --cflags --libs libavcodec libavformat libavutil libswscale libswresample | tee "$RUNNER_TEMP/ogmd-evidence/pkg-config-ffmpeg.txt"
-          pkg-config --cflags --libs libzstd | tee "$RUNNER_TEMP/ogmd-evidence/pkg-config-zstd.txt"
+          pkg-config --modversion freetype2 | tee "$EVIDENCE/pkg-versions.txt"
+          pkg-config --modversion libavcodec | tee -a "$EVIDENCE/pkg-versions.txt"
+          pkg-config --modversion libzstd | tee -a "$EVIDENCE/pkg-versions.txt"
+          pkg-config --cflags --libs freetype2 | tee "$EVIDENCE/pkg-config-freetype.txt"
+          pkg-config --cflags --libs libavcodec libavformat libavutil libswscale libswresample | tee "$EVIDENCE/pkg-config-ffmpeg.txt"
+          pkg-config --cflags --libs libzstd | tee "$EVIDENCE/pkg-config-zstd.txt"
 
-      - name: Emit Mach-O arm64 AOT and host build manifest on macOS
+      - name: Emit Mach-O arm64 AOT, snapshot sources, assert no host paths
         shell: bash
         run: |
           set -euo pipefail
@@ -251,7 +248,7 @@ jobs:
             -target darwin \
             -compile=false \
             -j 2 \
-            -app-dir "$RUNNER_TEMP/ogmd-input/uroot" \
+            -app-dir "$RUNNER_TEMP/ogmd-input/game/app0" \
             -o "$BUILD" \
             "$RUNNER_TEMP/ogmd-input/uroot/eboot.bin" 2>&1 | tee "$EVIDENCE/generate.log"
           test "$(find "$BUILD" -maxdepth 1 -type f -name 'code_*.s' | wc -l | tr -d ' ')" -eq 248
@@ -272,13 +269,23 @@ jobs:
             exit 1
           fi
           grep -q 'Emitted 696 source files' "$EVIDENCE/generate.log"
+          for needle in '/Users/runner' 'fpkg101-extract' 'ogmd-input/uroot' 'F:\DSH'; do
+            if grep -qF -- "$needle" "$BUILD/main.c"; then
+              echo "generated main.c still contains host path: $needle" >&2
+              exit 1
+            fi
+          done
+          grep -q 'PS4_APP_DIR' "$BUILD/main.c"
+          grep -q 'PS4_GUEST_IMAGE' "$BUILD/main.c"
+          grep -q 'PS4RECOMP_DATA_DIR' "$BUILD/main.c"
           cat "$BUILD/hle_report.txt"
           cp "$BUILD/build.ninja" "$EVIDENCE/build.ninja"
           cp "$BUILD/hle_report.txt" "$EVIDENCE/hle_report.txt"
+          cp "$BUILD/main.c" "$EVIDENCE/generated-main.c"
+          head -c 500 <(grep '^cflags = ' "$BUILD/build.ninja") | tr '\n' ' '; echo
+          head -c 900 <(grep '^ldflags = ' "$BUILD/build.ninja") | tr '\n' ' '; echo
+          python3 ogmd/snapshot_sources.py "$BUILD" "$EVIDENCE" | tee "$EVIDENCE/source-snapshot-summary.txt"
           echo "generated_units=696 code_s=248 code_reg_c=248 equeue_android=excluded"
-          echo "macos_flags_and_frameworks=present"
-          echo "aot_libs_linked=libgcn_recompiler.a,libspirv-cross.a,libatrac9.a"
-          echo "runtime_libs_linked=freetype,ffmpeg,libzstd"
           df -h / "$RUNNER_TEMP"
 
       - name: Compile and link ps4_app with ninja
@@ -289,44 +296,126 @@ jobs:
           BUILD="$RUNNER_TEMP/ogmd-build"
           ninja -C "$BUILD" -j 2 2>&1 | tee "$EVIDENCE/build.log"
           test -x "$BUILD/ps4_app"
-          file "$BUILD/ps4_app"
-          cp "$BUILD/ps4_app" "$EVIDENCE/ps4_app"
+          file "$BUILD/ps4_app" | tee "$EVIDENCE/file-arch.txt"
+          lipo -archs "$BUILD/ps4_app" | tee -a "$EVIDENCE/file-arch.txt"
           ls -lh "$BUILD/ps4_app"
           df -h / "$RUNNER_TEMP"
 
-      - name: Launch ps4_app on the disposable runner and capture frames
+      - name: Build self-contained bundle, rewrite dylibs, codesign and verify
+        shell: bash
+        run: |
+          set -euo pipefail
+          EVIDENCE="$RUNNER_TEMP/ogmd-evidence"
+          BUILD="$RUNNER_TEMP/ogmd-build"
+          python3 ogmd/bundle_dylibs.py \
+            --exe "$BUILD/ps4_app" \
+            --out "$EVIDENCE/bundle" \
+            --evidence "$EVIDENCE" 2>&1 | tee "$EVIDENCE/bundle-build.log"
+          python3 ogmd/check_binary_hygiene.py "$EVIDENCE/bundle/ps4_app" "$EVIDENCE"
+          echo '--- otool -L bundle/ps4_app ---'
+          cat "$EVIDENCE/otool-L-ps4_app.txt"
+          echo '--- bundle rpaths ---'
+          cat "$EVIDENCE/otool-rpaths.txt"
+          echo '--- codesign verify ---'
+          cat "$EVIDENCE/codesign-verify.txt"
+
+      - name: Run primary Metal capture in clean env and non-build cwd
         shell: bash
         env:
           OGMD_RUN_SECONDS: ${{ inputs.run_seconds }}
         run: |
           set -euo pipefail
           EVIDENCE="$RUNNER_TEMP/ogmd-evidence"
-          BUILD="$RUNNER_TEMP/ogmd-build"
-          cp "$RUNNER_TEMP/ogmd-input/guest_image.bin" "$BUILD/guest_image.bin"
+          mkdir -p "$RUNNER_TEMP/ogmd-run-cwd" "$RUNNER_TEMP/ogmd-run-data"
           python3 ogmd/run_p1.py \
-            --exe "$BUILD/ps4_app" \
-            --cwd "$BUILD" \
+            --exe "$EVIDENCE/bundle/ps4_app" \
+            --cwd "$RUNNER_TEMP/ogmd-run-cwd" \
             --app-dir "$RUNNER_TEMP/ogmd-input/game/app0" \
+            --guest-image "$RUNNER_TEMP/ogmd-input/guest_image.bin" \
+            --data-dir "$RUNNER_TEMP/ogmd-run-data" \
             --evidence "$EVIDENCE" \
             --log "$EVIDENCE/run.log" \
             --seconds "$OGMD_RUN_SECONDS" \
             --shot-every 5 \
-            --metal 3
+            --metal 3 \
+            --clean-env
 
-      - name: Summarize evidence
-        if: always()
+      - name: Normal-exit probe using PS4_GNM_QUIT_AFTER_S
+        shell: bash
+        env:
+          OGMD_QUIT_AFTER_S: ${{ inputs.quit_after_s }}
+        run: |
+          set -euo pipefail
+          EVIDENCE="$RUNNER_TEMP/ogmd-evidence"
+          mkdir -p "$RUNNER_TEMP/ogmd-run-cwd" "$RUNNER_TEMP/ogmd-quit-data"
+          python3 ogmd/run_p1.py \
+            --exe "$EVIDENCE/bundle/ps4_app" \
+            --cwd "$RUNNER_TEMP/ogmd-run-cwd" \
+            --app-dir "$RUNNER_TEMP/ogmd-input/game/app0" \
+            --guest-image "$RUNNER_TEMP/ogmd-input/guest_image.bin" \
+            --data-dir "$RUNNER_TEMP/ogmd-quit-data" \
+            --evidence "$EVIDENCE/quit_probe" \
+            --log "$EVIDENCE/quit_probe/run.log" \
+            --seconds 150 \
+            --shot-every 5 \
+            --metal 3 \
+            --clean-env \
+            --quit-after "$OGMD_QUIT_AFTER_S"
+
+      - name: Scan DiagnosticReports for new .ips files
         shell: bash
         run: |
           set -euo pipefail
           EVIDENCE="$RUNNER_TEMP/ogmd-evidence"
-          mkdir -p "$EVIDENCE"
+          python3 ogmd/ips_scan.py "$EVIDENCE" "$EVIDENCE/job-start.epoch"
+
+      - name: Summarize evidence and create files index
+        shell: bash
+        run: |
+          set -euo pipefail
+          EVIDENCE="$RUNNER_TEMP/ogmd-evidence"
           python3 ogmd/summarize_evidence.py "$EVIDENCE"
 
-      - name: Upload P1 evidence artifact
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: ogmd-p1-macos-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/ogmd-evidence
-          if-no-files-found: warn
-          retention-days: 30
+      - name: Publish private evidence release and submission manifest
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.OGMD_INPUT_TOKEN }}
+        run: |
+          set -euo pipefail
+          EVIDENCE="$RUNNER_TEMP/ogmd-evidence"
+          REPO="$OGMD_INPUT_REPO"
+          TAG="$OGMD_PRIVATE_TAG"
+          ZIP="$RUNNER_TEMP/ogmd-p1-macos-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.zip"
+          rm -f "$EVIDENCE/submission-manifest.json"
+          ( cd "$EVIDENCE" && zip -q -r "$ZIP" . )
+          shasum -a 256 "$ZIP" | tee "$RUNNER_TEMP/private-evidence.zip.sha256"
+          gh release create "$TAG" \
+            -R "$REPO" \
+            --title "OGMD P1 private evidence ${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+            --notes "Private game-derived P1 evidence (do not publish). Run ${GITHUB_RUN_ID} attempt ${GITHUB_RUN_ATTEMPT}." \
+            "$ZIP"
+
+          for _ in $(seq 1 30); do
+            if ! gh api "repos/$REPO/releases/tags/$TAG" > "$RUNNER_TEMP/private-release.json"; then
+              sleep 2
+              continue
+            fi
+            if python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); n=sys.argv[2]; a=[x for x in d.get("assets",[]) if x.get("name")==n and x.get("state")=="uploaded" and x.get("digest")]; raise SystemExit(0 if a else 1)' "$RUNNER_TEMP/private-release.json" "$(basename "$ZIP")"; then
+              break
+            fi
+            sleep 2
+          done
+          gh api "repos/mizukico/s2arm-shell-ci/actions/runs/$GITHUB_RUN_ID" > "$RUNNER_TEMP/run.json"
+          gh api "repos/mizukico/s2arm-shell-ci/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" > "$RUNNER_TEMP/jobs.json"
+          python3 ogmd/build_submission_manifest.py \
+            "$EVIDENCE" "$RUNNER_TEMP/submission-manifest.json" \
+            --release-json "$RUNNER_TEMP/private-release.json" \
+            --zip "$ZIP" \
+            --run-json "$RUNNER_TEMP/run.json" \
+            --jobs-json "$RUNNER_TEMP/jobs.json" \
+            --private-repo "$REPO" \
+            --release-tag "$TAG"
+          gh release upload "$TAG" "$RUNNER_TEMP/submission-manifest.json" -R "$REPO" --clobber
+          gh release view "$TAG" -R "$REPO" --json url,tagName,isDraft,isPrerelease,assets \
+            --jq '{url,tagName,isDraft,isPrerelease,assets:[.assets[]|{name,size,digest,state}]}'
+          echo "PRIVATE_RELEASE_URL=https://github.com/$REPO/releases/tag/$TAG" >> "$GITHUB_STEP_SUMMARY"

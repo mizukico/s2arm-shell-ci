@@ -25,7 +25,7 @@ done
 echo "== SPIRV-Cross static library (jobs=$jobs)"
 if [[ ! -f 3rdparty/spirv-cross/libspirv-cross.a ]]; then
   make -C 3rdparty/spirv-cross libspirv-cross.a \
-    CXXFLAGS="-std=c++11 -Wall -Wextra -Wshadow -Wno-deprecated-declarations -O2 -DNDEBUG" \
+    CXXFLAGS="-std=c++11 -Wall -Wextra -Wshadow -Wno-deprecated-declarations -O2 -DNDEBUG -ffile-prefix-map=$repo/=. -fmacro-prefix-map=$repo/=." \
     -j"$jobs"
 fi
 
@@ -42,10 +42,13 @@ if [[ -z "$gcn_build" || "$gcn_build" == "/" ]]; then
   exit 1
 fi
 rm -rf "$gcn_build"
+prefix_flags="-ffile-prefix-map=$repo/=. -ffile-prefix-map=$gcn_build/=./gcn-build -fmacro-prefix-map=$repo/=. -fmacro-prefix-map=$gcn_build/=./gcn-build"
 cmake -S 3rdparty/gcn-recompiler -B "$gcn_build" -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_OSX_ARCHITECTURES=arm64 \
-  -DGCN_BUILD_TOOLS=OFF
+  -DGCN_BUILD_TOOLS=OFF \
+  "-DCMAKE_CXX_FLAGS=$prefix_flags" \
+  "-DCMAKE_C_FLAGS=$prefix_flags"
 cmake --build "$gcn_build" --target gcn_recompiler -j"$jobs"
 cp "$gcn_build/libgcn_recompiler.a" 3rdparty/gcn-recompiler/libgcn_recompiler.a
 
