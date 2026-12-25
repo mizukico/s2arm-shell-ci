@@ -125,6 +125,7 @@ def main() -> int:
         "elapsed_s": primary.get("elapsed_seconds"),
         "peak_rss_bytes": primary.get("peak_rss_bytes"),
         "peak_rss_mb": primary.get("peak_rss_mb"),
+        "peak_rss_source": "resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss (bytes on macOS)",
         "screenshots": primary.get("screenshots"),
         "screenshot_interval_s": primary.get("shot_every_seconds"),
     }
@@ -144,6 +145,7 @@ def main() -> int:
         "elapsed_s": quit_probe.get("elapsed_seconds"),
         "peak_rss_bytes": quit_probe.get("peak_rss_bytes"),
         "peak_rss_mb": quit_probe.get("peak_rss_mb"),
+        "peak_rss_source": "resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss (bytes on macOS)",
         "screenshots": quit_probe.get("screenshots"),
         "screenshot_files": quit_screens,
     }
