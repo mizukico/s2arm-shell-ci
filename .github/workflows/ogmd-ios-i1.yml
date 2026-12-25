@@ -5,11 +5,16 @@ name: ogmd-ios-i1
 # package it as an UNSIGNED IPA (Payload/ only), and publish the IPA + evidence ONLY to the
 # private release mizukico/ogmd-ios-build. No actions/upload-artifact, no public release.
 #
-# source_ref default is the engineering I1 commit 525ea3e plus ONE build-Bot fix commit
-# e003f8a (ios-i1-buildfix-20261226): -target ios also compiled the Android-fork event queue
-# ps4_equeue_android.c (pthread_condattr_setclock is not on Darwin; duplicate kernel API), so
-# iOS excludes it and uses the P1-proven kqueue ps4_equeue.c like macOS does. Emitted units:
-# 688 (250 assembly, 438 C) + 1 link step = 689 ninja steps.
+# source_ref default is the engineering I1 commit 525ea3e plus build-Bot fix commits on branch
+# ios-i1-buildfix-20261226 (all found by iPhoneOS compile attempts):
+#   e003f8a  iOS excludes the Android-fork event queue ps4_equeue_android.c (no
+#            pthread_condattr_setclock on Darwin; duplicate kernel API) and uses the P1-proven
+#            kqueue ps4_equeue.c like macOS does. Emitted units 689 -> 688.
+#   b2d7f02  the iPhoneOS SDK ships <mach/mach_vm.h> as #error; four files now include
+#            pkg/runtime/core/ps4_apple_vm_compat.h (iOS: vm_read_overwrite / vm_region_64 from
+#            <mach/vm_map.h>, 64-bit on arm64; macOS unchanged). First failure was
+#            runtime/kernel/threading/ps4_threading.c:1546 (run 51855651845).
+# Emitted units: 688 (250 assembly, 438 C) + 1 link step = 689 ninja steps.
 #
 # Game-derived inputs (eboot.bin, the three PRX, guest_image.bin, GameData) are read from the
 # private input release by the token secret; nothing derived is committed to this public repo.
@@ -19,7 +24,7 @@ on:
       source_ref:
         description: "Pinned I1 commit in mizukico/srwog-md-android (40-hex; I1 + iOS equeue build-fix)"
         required: true
-        default: "e003f8a12e94e3d2ae84d0cda2647f5f1143da8a"
+        default: "b2d7f02b3532616fb508d1e661e7e4f740c142d6"
         type: string
       input_tag:
         description: "Private input release tag in mizukico/ogmd-ios-build"
