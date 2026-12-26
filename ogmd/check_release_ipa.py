@@ -49,6 +49,7 @@ FINAL_BINARY_MARKERS = (
     b"[ios-probe] boot pre-main", b"stage=early_handlers_installed", b"OGMD_IOS_BOOT_FAULT",
     b"[ios-touch] scene %d -> %d", b"reloadSavePickerIfNeeded", b"FrameSampler",
     b"OGMDTouchOverlayView", b"OGMDGamepadBridge",
+    b"gamedata_unpack_begin",   # W3082 first-launch GameData.zip self-unpack gate
 )
 
 

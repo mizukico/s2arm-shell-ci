@@ -2,11 +2,12 @@
 """Assert the shape of the `-target ios` build plan (build.ninja) and generated main.c.
 
 usage: check_ios_build_plan.py --build-ninja build.ninja --main-c main.c --json out.json
-       [--expect-total 702] [--expect-c 424] [--expect-s 250] [--expect-m 9] [--expect-mm 13]
-       [--expect-cpp 6] [--expect-ios-platform-m 7]
+       [--expect-total 703] [--expect-c 425] [--expect-s 250] [--expect-m 9] [--expect-mm 13]
+       [--expect-cpp 6] [--expect-ios-platform-m 7] [--expect-ios-platform-edges 19]
 
-Final integration build (source bb039c2): 702 compile units = 424 .c + 250 .s + 9 .m + 13 .mm +
-6 .cpp. 702 compile steps + 1 LINK = 703 ninja steps (the workflow's --expect-compile-total 703).
+Final integration build (source 3ccad04): 703 compile units = 425 .c + 250 .s + 9 .m + 13 .mm +
+6 .cpp. 703 compile steps + 1 LINK = 704 ninja steps (the workflow's --expect-compile-total 704).
+platform/ios has 19 compile edges (7 .m + 12 C/ObjC++ incl. ps4_ios_gamedata_unpack.c and touch).
 The 12 AppKit/macOS-only .m files listed in EXCLUDED_IOS_M are not compiled for iOS; the Android
 fork's event queue ps4_equeue_android.c stays excluded for every Mach-O target (the kqueue
 ps4_equeue.c is used instead).
@@ -41,13 +42,14 @@ def main() -> int:
     ap.add_argument("--build-ninja", required=True)
     ap.add_argument("--main-c", required=True)
     ap.add_argument("--json", required=True)
-    ap.add_argument("--expect-total", type=int, default=702)
-    ap.add_argument("--expect-c", type=int, default=424)
+    ap.add_argument("--expect-total", type=int, default=703)
+    ap.add_argument("--expect-c", type=int, default=425)
     ap.add_argument("--expect-s", type=int, default=250)
     ap.add_argument("--expect-m", type=int, default=9)
     ap.add_argument("--expect-mm", type=int, default=13)
     ap.add_argument("--expect-cpp", type=int, default=6)
     ap.add_argument("--expect-ios-platform-m", type=int, default=7)
+    ap.add_argument("--expect-ios-platform-edges", type=int, default=19)
     ap.add_argument("--expect-triple", default="arm64-apple-ios27.0")
     args = ap.parse_args()
 
@@ -90,6 +92,10 @@ def main() -> int:
     ios_platform = [p for p in rules["compile_m"] if "platform/ios/" in p.replace("\\", "/")]
     check("ios_platform_compile_m_edges", len(ios_platform) == args.expect_ios_platform_m,
           [p.rsplit("/", 1)[-1] for p in ios_platform])
+    ios_platform_all = [p for k in ("compile_c", "compile_s", "compile_m", "compile_mm", "compile_cpp")
+                        for p in rules[k] if "platform/ios/" in p.replace("\\", "/")]
+    check("ios_platform_all_compile_edges", len(ios_platform_all) == args.expect_ios_platform_edges,
+          len(ios_platform_all))
     excluded_present = []
     for p in rules["compile_m"]:
         p = p.replace("\\", "/")

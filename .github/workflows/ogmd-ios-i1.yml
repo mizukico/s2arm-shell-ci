@@ -1,20 +1,21 @@
 name: ogmd-ios-i1
 
-# FINAL playable iOS build (source bb039c2 = I1 + probe + icon + touch + early-log/crash +
-# frame sampler/scene/display scaling). Compiles the pinned commit for -target ios on an
-# xcode-27 runner, links the flat eboot.app, gates and packages an UNSIGNED IPA (Payload/ only),
-# and publishes the IPA + evidence ONLY to the private release mizukico/ogmd-ios-build.
-# No actions/upload-artifact, no public release.
+# FINAL playable iOS build (source 3ccad04 = bb039c2 + W3081 iOS arena downgrade chain [7.0 -> 4.5
+# GiB hint-only] + W3082 first-launch GameData.zip self-unpack + W3083 left-edge revert).
+# Compiles the pinned commit for -target ios on an xcode-27 runner, links the flat eboot.app,
+# gates and packages an UNSIGNED IPA (Payload/ only), publishes IPA + evidence ONLY to the
+# private release mizukico/ogmd-ios-build. No actions/upload-artifact, no public release.
 #
 # Build inputs are SMALL only: ogmd-input.zip (eboot.bin, 3 PRX, guest_image.bin; ~40 MB
-# uncompressed). GameData.zip (7.35 GB of app0 assets) is NOT downloaded or unpacked: the iOS
-# build needs no app0 content. Bundle identity (bundle id, version, build, display name) comes
-# from the dispatch inputs via normalize_ios_plist.py (the CLI's SFO default is overridden).
+# uncompressed). GameData.zip (7.35 GB of app0 assets) is NOT downloaded or unpacked by CI: the
+# iOS build needs no app0 content (the app self-unpacks GameData on device). Bundle identity
+# (bundle id, version, build, display name) comes from the dispatch inputs via
+# normalize_ios_plist.py (the CLI's SFO default is overridden).
 # No PS4_SCREENSHOT_* env is set anywhere: engine screenshot cadence is off by default.
 #
-# Expected final numbers (bb039c2): Emitted 702 source files (250 assembly, 452 C) =
-# 424 .c + 250 .s + 9 .m + 13 .mm + 6 .cpp; 702 compile + 1 LINK = 703 ninja steps.
-# platform/ios .m edges = 7 (18 platform/ios compile edges incl. touch C/ObjC++); 12 excluded .m.
+# Expected final numbers (3ccad04): Emitted 703 source files (250 assembly, 453 C) =
+# 425 .c + 250 .s + 9 .m + 13 .mm + 6 .cpp; 703 compile + 1 LINK = 704 ninja steps.
+# platform/ios compile edges = 19 (7 .m; incl. ps4_ios_gamedata_unpack.c + touch); 12 excluded .m.
 # Flat bundle = exactly 18 root files: eboot, Info.plist, guest_image.bin, 13 loose
 # AppIcon-*.png, mecha_edge_anchor.png, mecha_radar_arc.png.
 
@@ -22,9 +23,9 @@ on:
   workflow_dispatch:
     inputs:
       source_ref:
-        description: "Final integration commit in mizukico/srwog-md-android (40-hex; bb039c2)"
+        description: "Final integration commit in mizukico/srwog-md-android (40-hex; 3ccad04)"
         required: true
-        default: "bb039c2581e8ba6e07a97ad53fd4b5892427d97f"
+        default: "3ccad0469f38c72ab6173e3566f92f57b1e05b5b"
         type: string
       input_tag:
         description: "Private input release tag in mizukico/ogmd-ios-build"
@@ -34,7 +35,7 @@ on:
       build_number:
         description: "CFBundleVersion (must be greater than the previous private iOS build)"
         required: true
-        default: "2026122602"
+        default: "2026122603"
         type: string
       app_version:
         description: "CFBundleShortVersionString"
@@ -263,7 +264,7 @@ jobs:
           shasum -a 256 bin/ps4-recomp | tee "$EVIDENCE/ps4-recomp.sha256"
           file bin/ps4-recomp | tee -a "$EVIDENCE/ps4-recomp.sha256"
 
-      - name: Generate, compile and link -target ios (expect 702 units -> eboot.app)
+      - name: Generate, compile and link -target ios (expect 703 units -> eboot.app)
         shell: bash
         run: |
           set -euo pipefail
@@ -284,11 +285,11 @@ jobs:
           cp "$OGMD_BUILD_DIR/main.c" "$EVIDENCE/generated-main.c"
           cp "$OGMD_BUILD_DIR/hle_report.txt" "$EVIDENCE/hle_report.txt"
           python3 "$GITHUB_WORKSPACE/ogmd/summarize_ios_build.py" "$EVIDENCE/build.log" "$EVIDENCE/ios-build-summary.json" \
-            --expect-emitted 702 --expect-asm 250 --expect-c 452 --expect-compile-total 703 \
+            --expect-emitted 703 --expect-asm 250 --expect-c 453 --expect-compile-total 704 \
             | tee "$EVIDENCE/ios-build-summary.txt"
           python3 "$GITHUB_WORKSPACE/ogmd/check_ios_build_plan.py" --build-ninja "$EVIDENCE/build.ninja" \
             --main-c "$EVIDENCE/generated-main.c" --json "$EVIDENCE/ios-build-plan.json" \
-            --expect-total 702 --expect-c 424 --expect-m 9 --expect-ios-platform-m 7 \
+            --expect-total 703 --expect-c 425 --expect-m 9 --expect-ios-platform-m 7 --expect-ios-platform-edges 19 \
             | tee "$EVIDENCE/ios-build-plan.txt"
 
       - name: Normalize Info.plist build identity (CFBundleVersion / CFBundleShortVersionString)
