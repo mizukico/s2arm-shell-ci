@@ -27,7 +27,8 @@ FAKE_PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 8
 
 FINAL_MARKERS = (b"[ios-probe] boot pre-main", b"stage=early_handlers_installed", b"OGMD_IOS_BOOT_FAULT",
                  b"[ios-touch] scene %d -> %d", b"reloadSavePickerIfNeeded", b"FrameSampler",
-                 b"OGMDTouchOverlayView", b"OGMDGamepadBridge", b"gamedata_unpack_begin")
+                 b"OGMDTouchOverlayView", b"OGMDGamepadBridge", b"gamedata_unpack_begin",
+                 b"[ios-diag]", b"gnm_capture_next.flag")
 
 
 def thin(cpu: int) -> bytes:

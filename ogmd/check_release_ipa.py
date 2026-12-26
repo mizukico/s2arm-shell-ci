@@ -50,6 +50,8 @@ FINAL_BINARY_MARKERS = (
     b"[ios-touch] scene %d -> %d", b"reloadSavePickerIfNeeded", b"FrameSampler",
     b"OGMDTouchOverlayView", b"OGMDGamepadBridge",
     b"gamedata_unpack_begin",   # W3082 first-launch GameData.zip self-unpack gate
+    b"[ios-diag]",              # W3087/W3089 Documents/PS4Recomp/diag.env diagnostics
+    b"gnm_capture_next.flag",   # W3089 file-triggered GNM target dump
 )
 
 
