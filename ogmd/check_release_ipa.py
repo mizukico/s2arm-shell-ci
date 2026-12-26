@@ -32,6 +32,26 @@ FORBIDDEN_ENTITLEMENT_TOKENS = (
     b"allow-unsigned-executable-memory", b"disable-library-validation",
 )
 
+# Final (playable) bundle: loose PNG app icons at the bundle root, listed by CFBundleIcons /
+# CFBundleIcons~ipad / CFBundlePrimaryIcon / CFBundleIconFiles (+ legacy top-level
+# CFBundleIconFiles). There is no asset catalog, hence no CFBundleIconName.
+ICON_SIZES = (20, 29, 40, 58, 60, 76, 80, 87, 120, 152, 167, 180, 1024)
+ICON_NAMES = tuple(f"AppIcon-{s}.png" for s in ICON_SIZES)
+SPRITE_NAMES = ("mecha_edge_anchor.png", "mecha_radar_arc.png")
+FINAL_EXTRA_FILES = ICON_NAMES + SPRITE_NAMES           # 15 extra root files -> 18 total
+PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+# Final playable build markers: global probe/scene/touch/save-picker symbols stay in the symbol
+# table after -x (only local symbols are stripped) and the ObjC class names are runtime strings.
+FINAL_BINARY_MARKERS = (
+    b"ps4_ios_probe_stage", b"ps4_ios_probe_mem", b"ogmd_scene_flip",
+    b"ps4_ios_touch_host_presented", b"ps4_ios_enable_save_picker",
+    b"OGMDTouchOverlayView", b"OGMDGamepadBridge",
+)
+
+
+def is_png(data: bytes) -> bool:
+    return data[:8] == PNG_MAGIC
+
 
 def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
@@ -233,6 +253,48 @@ def main() -> int:
         check("open_in_place_enabled", info.get("LSSupportsOpeningDocumentsInPlace") is True,
               info.get("LSSupportsOpeningDocumentsInPlace"))
 
+        # --- final playable bundle: 13 loose app icons + 2 touch sprites + icon plist keys ---
+        app_prefix = (app_root + "/") if app_root else ""
+        icon_present = [n for n in ICON_NAMES if (app_prefix + n) in names]
+        check("app_icon_files_present", len(icon_present) == len(ICON_NAMES),
+              f"{len(icon_present)}/{len(ICON_NAMES)} present; missing={sorted(set(ICON_NAMES) - set(icon_present))}")
+        sprite_present = [n for n in SPRITE_NAMES if (app_prefix + n) in names]
+        check("touch_sprite_files_present", len(sprite_present) == len(SPRITE_NAMES),
+              sorted(SPRITE_NAMES))
+        bad_png = []
+        for n in ICON_NAMES + SPRITE_NAMES:
+            member = app_prefix + n
+            if member in names and not is_png(zf.read(member)[:8]):
+                bad_png.append(n)
+        check("icons_and_sprites_are_png", not bad_png, bad_png[:10])
+        expected_icon_list = list(ICON_NAMES)
+
+        def _primary_icon_files(block):
+            if not isinstance(block, dict):
+                return None
+            primary = block.get("CFBundlePrimaryIcon")
+            if not isinstance(primary, dict):
+                return None
+            files = primary.get("CFBundleIconFiles")
+            return list(files) if isinstance(files, list) else None
+
+        check("info_plist_cfbundleicons_primary_icon_files",
+              _primary_icon_files(info.get("CFBundleIcons")) == expected_icon_list,
+              _primary_icon_files(info.get("CFBundleIcons")))
+        check("info_plist_cfbundleicons_ipad_primary_icon_files",
+              _primary_icon_files(info.get("CFBundleIcons~ipad")) == expected_icon_list,
+              _primary_icon_files(info.get("CFBundleIcons~ipad")))
+        legacy_files = info.get("CFBundleIconFiles")
+        check("info_plist_legacy_cfbundleiconfiles",
+              isinstance(legacy_files, list) and list(legacy_files) == expected_icon_list, legacy_files)
+        check("info_plist_no_cfbundleiconname", "CFBundleIconName" not in info,
+              info.get("CFBundleIconName", "(absent)"))
+        launch = info.get("UILaunchScreen")
+        scene = info.get("UIApplicationSceneManifest")
+        check("info_plist_launch_screen_and_scene_manifest",
+              isinstance(launch, dict) and isinstance(scene, dict)
+              and "PS4IOSSceneDelegate" in str(scene), {"UILaunchScreen": launch is not None, "scene": scene is not None})
+
         # Game-data ban on member paths: only names, not binary string tables. The one
         # non-code file the iOS runtime needs is the generated guest memory image; it is
         # accepted only at the top level of the single .app and, when the caller passes
@@ -266,7 +328,7 @@ def main() -> int:
             app_files = sorted(i.filename[len(app_root) + 1:] for i in infos
                                if app_root is not None and not i.is_dir()
                                and i.filename.startswith(app_root + "/"))
-            allowed = sorted([exe, "Info.plist", "guest_image.bin"])
+            allowed = sorted([exe, "Info.plist", "guest_image.bin"] + list(FINAL_EXTRA_FILES))
             check("app_bundle_exact_files", app_files == allowed,
                   f"got={app_files} allowed={allowed}")
         oversized = [i.filename for i in regular if i.file_size > args.max_member_bytes]
@@ -298,6 +360,14 @@ def main() -> int:
         if main_name and main_name in names:
             mi = macho_info(zf.read(main_name)[:4096])
             check("main_executable_arm64_only", is_arm64_only(mi), mi)
+            main_data = zf.read(main_name)
+            absent = [m.decode() for m in FINAL_BINARY_MARKERS if m not in main_data]
+            details["final_feature_markers"] = {
+                "present": len(FINAL_BINARY_MARKERS) - len(absent),
+                "expected": len(FINAL_BINARY_MARKERS), "absent": absent,
+            }
+            check("final_feature_markers_in_executable", not absent, absent or
+                  f"present={len(FINAL_BINARY_MARKERS)}/{len(FINAL_BINARY_MARKERS)}")
         machos = []
         bad_machos = []
         for i in infos:

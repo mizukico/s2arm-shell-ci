@@ -48,6 +48,14 @@ HYGIENE_PATTERNS = {
     "homebrew_absolute_path": b"/opt/homebrew",
 }
 
+# Final playable flat bundle: 13 loose app icons + 2 touch sprites at the .app root, plus the
+# executable, Info.plist and the generated guest image -> 18 root files.
+ICON_SIZES = (20, 29, 40, 58, 60, 76, 80, 87, 120, 152, 167, 180, 1024)
+ICON_NAMES = tuple(f"AppIcon-{s}.png" for s in ICON_SIZES)
+SPRITE_NAMES = ("mecha_edge_anchor.png", "mecha_radar_arc.png")
+FINAL_EXTRA_FILES = ICON_NAMES + SPRITE_NAMES
+PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+
 
 def decode_version(v: int) -> str:
     major = (v >> 16) & 0xFFFF
@@ -190,10 +198,17 @@ def main() -> int:
         "UIFileSharingEnabled": info.get("UIFileSharingEnabled"),
         "LSSupportsOpeningDocumentsInPlace": info.get("LSSupportsOpeningDocumentsInPlace"),
     }
-    expected = {exe_name, "Info.plist", "guest_image.bin"}
+    expected = {exe_name, "Info.plist", "guest_image.bin"} | set(FINAL_EXTRA_FILES)
     if args.require_exact_files:
         c.check("bundle_exact_files", set(files) == expected,
                 f"expected {sorted(expected)} got {files}")
+    missing_icons = [n for n in ICON_NAMES if n not in files]
+    c.check("app_icon_files_present", not missing_icons, missing_icons)
+    missing_sprites = [n for n in SPRITE_NAMES if n not in files]
+    c.check("touch_sprite_files_present", not missing_sprites, missing_sprites)
+    bad_png = [n for n in FINAL_EXTRA_FILES if n in files
+               and (app / n).read_bytes()[:8] != PNG_MAGIC]
+    c.check("icons_and_sprites_are_png", not bad_png, bad_png)
 
     exe = app / exe_name if exe_name else None
     c.check("executable_present", bool(exe and exe.is_file()), str(exe))

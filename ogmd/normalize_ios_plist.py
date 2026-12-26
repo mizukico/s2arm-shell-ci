@@ -6,7 +6,12 @@ The CLI derives both values from the game SFO (APP_VER "01.01"), which is neithe
 release version nor the monotonic integer build number the release gate requires. The bundle
 is unsigned at this point, so rewriting the plist needs no re-signature.
 
-usage: normalize_ios_plist.py <Info.plist> [--version V] [--build N] [--bundle-id ID] [--log FILE]
+usage: normalize_ios_plist.py <Info.plist> [--version V] [--build N] [--bundle-id ID]
+                              [--display-name NAME] [--log FILE]
+
+--display-name sets CFBundleDisplayName and CFBundleName (the final build has no -app-dir app0,
+so the CLI's SFO-derived title is not available; the caller passes the SFO TITLE captured in I1).
+Icon keys (CFBundleIcons / CFBundleIcons~ipad / CFBundleIconFiles) survive the whole-dict rewrite.
 """
 
 from __future__ import annotations
@@ -22,11 +27,12 @@ def main() -> int:
     ap.add_argument("--version", default=None)
     ap.add_argument("--build", default=None)
     ap.add_argument("--bundle-id", default=None)
+    ap.add_argument("--display-name", default=None)
     ap.add_argument("--log", default=None)
     args = ap.parse_args()
 
     keys = ("CFBundleIdentifier", "CFBundleShortVersionString", "CFBundleVersion", "MinimumOSVersion",
-            "CFBundleExecutable")
+            "CFBundleExecutable", "CFBundleName", "CFBundleDisplayName")
     with open(args.plist, "rb") as f:
         info = plistlib.load(f)
     before = {k: info.get(k) for k in keys}
@@ -46,6 +52,13 @@ def main() -> int:
         if info.get("CFBundleIdentifier") != args.bundle_id:
             changed.append("CFBundleIdentifier")
         info["CFBundleIdentifier"] = args.bundle_id
+    if args.display_name is not None:
+        if info.get("CFBundleDisplayName") != args.display_name:
+            changed.append("CFBundleDisplayName")
+        if info.get("CFBundleName") != args.display_name:
+            changed.append("CFBundleName")
+        info["CFBundleDisplayName"] = args.display_name
+        info["CFBundleName"] = args.display_name
     with open(args.plist, "wb") as f:
         plistlib.dump(info, f, fmt=plistlib.FMT_XML, sort_keys=True)
     after = {k: info.get(k) for k in keys}

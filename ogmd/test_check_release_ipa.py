@@ -19,10 +19,21 @@ GATE = HERE / "check_release_ipa.py"
 APP = "Payload/OGMD.app"
 ARM64 = 0x0100000C
 X86_64 = 0x01000007
+ICON_SIZES = (20, 29, 40, 58, 60, 76, 80, 87, 120, 152, 167, 180, 1024)
+ICON_NAMES = [f"AppIcon-{s}.png" for s in ICON_SIZES]
+SPRITE_NAMES = ["mecha_edge_anchor.png", "mecha_radar_arc.png"]
+FAKE_PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 8
+
+
+FINAL_MARKERS = (b"ps4_ios_probe_stage", b"ps4_ios_probe_mem", b"ogmd_scene_flip",
+                  b"ps4_ios_touch_host_presented", b"ps4_ios_enable_save_picker",
+                  b"OGMDTouchOverlayView", b"OGMDGamepadBridge")
 
 
 def thin(cpu: int) -> bytes:
-    return b"\xcf\xfa\xed\xfe" + struct.pack("<I", cpu) + b"\x00" * (4096 - 8)
+    head = b"\xcf\xfa\xed\xfe" + struct.pack("<I", cpu)
+    blob = b"".join(FINAL_MARKERS)
+    return head + blob + b"\x00" * (4096 - len(head) - len(blob))
 
 
 def fat(cpus) -> bytes:
@@ -54,6 +65,13 @@ def base_info(**overrides):
         ],
         "UIFileSharingEnabled": True,
         "LSSupportsOpeningDocumentsInPlace": True,
+        # final: loose PNG icons (no asset catalog -> no CFBundleIconName)
+        "CFBundleIcons": {"CFBundlePrimaryIcon": {"CFBundleIconFiles": list(ICON_NAMES)}},
+        "CFBundleIcons~ipad": {"CFBundlePrimaryIcon": {"CFBundleIconFiles": list(ICON_NAMES)}},
+        "CFBundleIconFiles": list(ICON_NAMES),
+        "UILaunchScreen": {},
+        "UIApplicationSceneManifest": {"UISceneConfigurations": {
+            "UIWindowSceneSessionRoleApplication": [{"UISceneDelegateClassName": "PS4IOSSceneDelegate"}]}},
     }
     info.update(overrides)
     return info
@@ -80,6 +98,8 @@ class GateTests(unittest.TestCase):
             f"{APP}/Info.plist": plistlib.dumps(info),
             f"{APP}/{exe}": main if main is not None else thin(ARM64),
         }
+        for name in ICON_NAMES + SPRITE_NAMES:
+            members[f"{APP}/{name}"] = FAKE_PNG
         for name, data in (files or {}).items():
             members[name] = data
         with zipfile.ZipFile(ipa, "w", zipfile.ZIP_DEFLATED) as z:
@@ -88,6 +108,11 @@ class GateTests(unittest.TestCase):
                 zi.external_attr = 0o100644 << 16
                 z.writestr(zi, data)
         return ipa
+
+    @staticmethod
+    def add_default_files(z):
+        for name in ICON_NAMES + SPRITE_NAMES:
+            z.writestr(f"{APP}/{name}", FAKE_PNG)
 
     def run_gate(self, ipa, *extra):
         out = self.root / f"gate-{self.counter}.json"
@@ -265,6 +290,7 @@ class GateTests(unittest.TestCase):
             z.writestr(f"{APP}/Info.plist", plistlib.dumps(base_info(
                 CFBundleVersion="102", MinimumOSVersion="15.0")))
             z.writestr(f"{APP}/Ogmd", thin(ARM64))
+            self.add_default_files(z)
         self.assert_pass(ipa, "--expect-min-os", "15.0", "--expect-build", "102")
 
     # 27
@@ -322,6 +348,7 @@ class GateTests(unittest.TestCase):
             z.writestr(f"{APP}/", b"")
             z.writestr(f"{APP}/Info.plist", plistlib.dumps(base_info()))
             z.writestr(f"{APP}/Ogmd", thin(ARM64))
+            self.add_default_files(z)
         with zipfile.ZipFile(ipa) as z:
             self.assertTrue(z.getinfo("Payload/").is_dir())
         self.assert_pass(ipa)
@@ -330,6 +357,84 @@ class GateTests(unittest.TestCase):
     def test_regular_file_at_payload_root_still_fails(self):
         self.assert_fail(self.make_ipa(files={"Payload/stray.txt": b"x"}),
                          "all_files_inside_single_app")
+
+    # --- final bundle: icons / plist icon keys / sprites ---
+    # 36
+    def test_full_final_18_file_bundle_passes_exact_gate(self):
+        data = b"guest-image-final-fixture" * 64
+        self.assert_pass(self.make_ipa(files={f"{APP}/guest_image.bin": data}),
+                         "--guest-image-bytes", str(len(data)),
+                         "--guest-image-sha256", hashlib.sha256(data).hexdigest(),
+                         "--require-exact-app-files")
+
+    # 37
+    def test_missing_app_icon_file_fails(self):
+        ipa = self.root / "missing-icon.ipa"
+        with zipfile.ZipFile(ipa, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr(f"{APP}/Info.plist", plistlib.dumps(base_info()))
+            z.writestr(f"{APP}/Ogmd", thin(ARM64))
+            for name in ICON_NAMES + SPRITE_NAMES:
+                if name != "AppIcon-1024.png":
+                    z.writestr(f"{APP}/{name}", FAKE_PNG)
+        self.assert_fail(ipa, "app_icon_files_present")
+
+    # 38
+    def test_icon_that_is_not_png_fails(self):
+        self.assert_fail(self.make_ipa(files={f"{APP}/AppIcon-1024.png": b"not a png"}),
+                         "icons_and_sprites_are_png")
+
+    # 39
+    def test_missing_touch_sprite_fails(self):
+        ipa = self.root / "missing-sprite.ipa"
+        with zipfile.ZipFile(ipa, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr(f"{APP}/Info.plist", plistlib.dumps(base_info()))
+            z.writestr(f"{APP}/Ogmd", thin(ARM64))
+            for name in ICON_NAMES:
+                z.writestr(f"{APP}/{name}", FAKE_PNG)
+            z.writestr(f"{APP}/mecha_edge_anchor.png", FAKE_PNG)  # mecha_radar_arc.png missing
+        self.assert_fail(ipa, "touch_sprite_files_present")
+
+    # 40
+    def test_missing_cfbundleicons_fails(self):
+        info = base_info(); del info["CFBundleIcons"]
+        self.assert_fail(self.make_ipa(info=info), "info_plist_cfbundleicons_primary_icon_files")
+
+    # 41
+    def test_missing_cfbundleicons_ipad_fails(self):
+        info = base_info(); del info["CFBundleIcons~ipad"]
+        self.assert_fail(self.make_ipa(info=info), "info_plist_cfbundleicons_ipad_primary_icon_files")
+
+    # 42
+    def test_missing_legacy_cfbundleiconfiles_fails(self):
+        info = base_info(); del info["CFBundleIconFiles"]
+        self.assert_fail(self.make_ipa(info=info), "info_plist_legacy_cfbundleiconfiles")
+
+    # 43
+    def test_cfbundleiconname_present_fails(self):
+        self.assert_fail(self.make_ipa(info=base_info(CFBundleIconName="AppIcon")),
+                         "info_plist_no_cfbundleiconname")
+
+    # 44
+    def test_icon_list_with_wrong_names_fails(self):
+        bad = list(ICON_NAMES); bad[0] = "AppIcon-999.png"
+        info = base_info(CFBundleIcons={"CFBundlePrimaryIcon": {"CFBundleIconFiles": bad}})
+        self.assert_fail(self.make_ipa(info=info), "info_plist_cfbundleicons_primary_icon_files")
+
+    # 45
+    def test_missing_launch_or_scene_manifest_fails(self):
+        info = base_info(); del info["UILaunchScreen"]
+        self.assert_fail(self.make_ipa(info=info), "info_plist_launch_screen_and_scene_manifest")
+
+    # 46
+    def test_extra_unknown_file_still_fails_exact_gate_with_full_bundle(self):
+        data = b"guest-image-final-fixture" * 64
+        self.assert_fail(self.make_ipa(files={f"{APP}/guest_image.bin": data, f"{APP}/unexpected.bin": b"x"}),
+                         "app_bundle_exact_files", "--require-exact-app-files")
+
+    # 47
+    def test_missing_final_feature_markers_fails(self):
+        bare = b"\xcf\xfa\xed\xfe" + struct.pack("<I", ARM64) + b"\x00" * (4096 - 8)
+        self.assert_fail(self.make_ipa(main=bare), "final_feature_markers_in_executable")
 
 
 if __name__ == "__main__":

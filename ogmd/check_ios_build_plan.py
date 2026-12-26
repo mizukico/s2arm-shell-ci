@@ -2,12 +2,14 @@
 """Assert the shape of the `-target ios` build plan (build.ninja) and generated main.c.
 
 usage: check_ios_build_plan.py --build-ninja build.ninja --main-c main.c --json out.json
-       [--expect-total 688] [--expect-c 413] [--expect-s 250] [--expect-m 6] [--expect-mm 13]
-       [--expect-cpp 6] [--expect-ios-platform-m 3]
+       [--expect-total 702] [--expect-c 424] [--expect-s 250] [--expect-m 9] [--expect-mm 13]
+       [--expect-cpp 6] [--expect-ios-platform-m 7]
 
-688 = the engineering 689-unit plan minus the Android-fork event queue ps4_equeue_android.c
-(Darwin has no pthread_condattr_setclock; both queues export the same kernel API). The iOS
-target uses the macOS kqueue implementation ps4_equeue.c, as the P1 Darwin patch did.
+Final integration build (source bb039c2): 702 compile units = 424 .c + 250 .s + 9 .m + 13 .mm +
+6 .cpp. 702 compile steps + 1 LINK = 703 ninja steps (the workflow's --expect-compile-total 703).
+The 12 AppKit/macOS-only .m files listed in EXCLUDED_IOS_M are not compiled for iOS; the Android
+fork's event queue ps4_equeue_android.c stays excluded for every Mach-O target (the kqueue
+ps4_equeue.c is used instead).
 """
 
 from __future__ import annotations
@@ -28,6 +30,7 @@ EXCLUDED_IOS_M = [
     "modules/libSceNpCommerce/ps4_np_commerce_ui.m",
     "modules/libSceNpProfileDialog/ps4_np_profile_dialog_ui.m",
     "modules/libScePad/ps4_pad.m",
+    "modules/libScePad/ps4_keyboard.m",
     "modules/libSceSaveDataDialog/ps4_savedata_dialog.m",
     "modules/libSceSystemService/ps4_settings.m",
 ]
@@ -38,13 +41,13 @@ def main() -> int:
     ap.add_argument("--build-ninja", required=True)
     ap.add_argument("--main-c", required=True)
     ap.add_argument("--json", required=True)
-    ap.add_argument("--expect-total", type=int, default=688)
-    ap.add_argument("--expect-c", type=int, default=413)
+    ap.add_argument("--expect-total", type=int, default=702)
+    ap.add_argument("--expect-c", type=int, default=424)
     ap.add_argument("--expect-s", type=int, default=250)
-    ap.add_argument("--expect-m", type=int, default=6)
+    ap.add_argument("--expect-m", type=int, default=9)
     ap.add_argument("--expect-mm", type=int, default=13)
     ap.add_argument("--expect-cpp", type=int, default=6)
-    ap.add_argument("--expect-ios-platform-m", type=int, default=3)
+    ap.add_argument("--expect-ios-platform-m", type=int, default=7)
     ap.add_argument("--expect-triple", default="arm64-apple-ios27.0")
     args = ap.parse_args()
 

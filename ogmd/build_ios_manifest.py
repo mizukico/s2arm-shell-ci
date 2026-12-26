@@ -117,7 +117,7 @@ def main() -> int:
 
     doc = {
         "schema": 1,
-        "stage": "I1-ios-unsigned-ipa",
+        "stage": "final-ios-unsigned-ipa",
         "generated_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "verdict": "PASS" if (gate.get("verdict") == "PASS" and bundle.get("verdict") == "PASS"
                                and bundle_extracted.get("verdict") == "PASS") else "FAIL",
@@ -132,7 +132,7 @@ def main() -> int:
         "source": {
             "repo": "mizukico/srwog-md-android",
             "commit": host.get("source_commit"),
-            "branch": "ios-i1-platform-build-20261226",
+            "branch": "ios-i1-integration-20261226",
             "workflow_sha": host.get("workflow_sha"),
         },
         "identity": {
@@ -210,11 +210,17 @@ def main() -> int:
             "No device install, launch or runtime observation: the IPA is unsigned and was never run.",
             "No codesign / provisioning / entitlements: signing is the user's later step on a device.",
             "Metal/UIKit runtime behaviour on device, touch input and audio were not exercised.",
-            "curl in I1 is HTTP-only (built without TLS); HTTPS is not available in this build.",
+            "curl is HTTP-only (built without TLS); HTTPS is not available in this build.",
             "No iPhone performance or memory measurement.",
         ],
         "notes": [
-            "The IPA contains Payload/eboot.app/{eboot, Info.plist, guest_image.bin} only; no app0 game data.",
+            "Final playable IPA: Payload/eboot.app has exactly 18 root files: eboot, Info.plist, guest_image.bin, "
+            "13 loose AppIcon-{20,29,40,58,60,76,80,87,120,152,167,180,1024}.png icons (CFBundleIcons / "
+            "CFBundleIcons~ipad / CFBundleIconFiles, no CFBundleIconName) and two touch sprites "
+            "(mecha_edge_anchor.png, mecha_radar_arc.png); no app0 game data.",
+            "Final integration (source bb039c2): early boot.log/crash.log and crash handler chain, launch/device/"
+            "data/stage probes, touch overlay + ScePad gamepad backend, icon set, frame sampler, scene classifier, "
+            "display scaling, save picker; no engine screenshot env is set by the workflow (system screenshots only).",
             "guest_image.bin is the generated 21,729,280-byte guest memory image (same sha256 as the private input); "
             "the gate accepts it only at the app root with that exact size and sha256.",
             "All third-party libraries are static iPhoneOS arm64 archives built on the runner from pinned sources; "

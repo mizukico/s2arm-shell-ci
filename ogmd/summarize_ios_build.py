@@ -2,12 +2,11 @@
 """Parse the `-target ios` CLI build log into ios-build-summary.json and assert the expected
 689-unit compile + link completed.
 
-usage: summarize_ios_build.py <build.log> <out.json> [--expect-emitted 688] [--expect-asm 250]
-                              [--expect-c 438] [--expect-compile-total 689]
+usage: summarize_ios_build.py <build.log> <out.json> [--expect-emitted 702] [--expect-asm 250]
+                              [--expect-c 452] [--expect-compile-total 703]
 
-The 688 emitted units are the engineering 689-unit plan minus the Android event queue
-ps4_equeue_android.c (see build_ios_deps.sh / the workflow header). The ninja progress total
-is 689 = 688 compile steps + 1 LINK step.
+Final integration build (bb039c2): 702 emitted units = 250 assembly + 452 C-like; the ninja
+progress total is 703 = 702 compile steps + 1 LINK step.
 """
 
 from __future__ import annotations
@@ -22,10 +21,10 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("log")
     ap.add_argument("out")
-    ap.add_argument("--expect-emitted", type=int, default=688)
+    ap.add_argument("--expect-emitted", type=int, default=702)
     ap.add_argument("--expect-asm", type=int, default=250)
-    ap.add_argument("--expect-c", type=int, default=438)
-    ap.add_argument("--expect-compile-total", type=int, default=689)
+    ap.add_argument("--expect-c", type=int, default=452)
+    ap.add_argument("--expect-compile-total", type=int, default=703)
     args = ap.parse_args()
 
     text = Path(args.log).read_text(encoding="utf-8", errors="replace")
