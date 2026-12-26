@@ -1,6 +1,6 @@
 name: ogmd-ios-i1
 
-# FINAL playable iOS build (source de2f88d = 5ad6298 + W3091/W3092 revert to Android-style single-tap map
+# FINAL playable iOS build (source 3098fb2 = 5ad6298 + W3091/W3092 revert to Android-style single-tap map
 # movement + W3093 guest_range rejection reasons/VM_EXTENT logs + opt-in map tap sample PNG).
 # Compiles the pinned commit for -target ios on an xcode-27 runner, links the flat eboot.app,
 # gates and packages an UNSIGNED IPA (Payload/ only), publishes IPA + evidence ONLY to the
@@ -13,7 +13,7 @@ name: ogmd-ios-i1
 # normalize_ios_plist.py (the CLI's SFO default is overridden).
 # No PS4_SCREENSHOT_* env is set anywhere: engine screenshot cadence is off by default.
 #
-# Expected final numbers (de2f88d): Emitted 703 source files (250 assembly, 453 C) =
+# Expected final numbers (3098fb2): Emitted 703 source files (250 assembly, 453 C) =
 # 425 .c + 250 .s + 9 .m + 13 .mm + 6 .cpp; 703 compile + 1 LINK = 704 ninja steps.
 # platform/ios compile edges = 19 (7 .m; incl. ps4_ios_gamedata_unpack.c + touch); 12 excluded .m.
 # Flat bundle = exactly 18 root files: eboot, Info.plist, guest_image.bin, 13 loose
@@ -23,9 +23,9 @@ on:
   workflow_dispatch:
     inputs:
       source_ref:
-        description: "Final integration commit in mizukico/srwog-md-android (40-hex; de2f88d)"
+        description: "Final integration commit in mizukico/srwog-md-android (40-hex; 3098fb2)"
         required: true
-        default: "de2f88d7fa501c628688abc2a26428f2599a04f8"
+        default: "3098fb2d4a0bd6913c90a4020912580540f0216f"
         type: string
       input_tag:
         description: "Private input release tag in mizukico/ogmd-ios-build"
@@ -35,7 +35,7 @@ on:
       build_number:
         description: "CFBundleVersion (must be greater than the previous private iOS build)"
         required: true
-        default: "2026122606"
+        default: "2026122607"
         type: string
       app_version:
         description: "CFBundleShortVersionString"
