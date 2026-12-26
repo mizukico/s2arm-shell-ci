@@ -25,9 +25,9 @@ SPRITE_NAMES = ["mecha_edge_anchor.png", "mecha_radar_arc.png"]
 FAKE_PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 8
 
 
-FINAL_MARKERS = (b"ps4_ios_probe_stage", b"ps4_ios_probe_mem", b"ogmd_scene_flip",
-                  b"ps4_ios_touch_host_presented", b"ps4_ios_enable_save_picker",
-                  b"OGMDTouchOverlayView", b"OGMDGamepadBridge")
+FINAL_MARKERS = (b"[ios-probe] boot pre-main", b"stage=early_handlers_installed", b"OGMD_IOS_BOOT_FAULT",
+                 b"[ios-touch] scene %d -> %d", b"reloadSavePickerIfNeeded", b"FrameSampler",
+                 b"OGMDTouchOverlayView", b"OGMDGamepadBridge")
 
 
 def thin(cpu: int) -> bytes:

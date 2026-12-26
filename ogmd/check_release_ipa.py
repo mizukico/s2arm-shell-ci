@@ -40,11 +40,14 @@ ICON_NAMES = tuple(f"AppIcon-{s}.png" for s in ICON_SIZES)
 SPRITE_NAMES = ("mecha_edge_anchor.png", "mecha_radar_arc.png")
 FINAL_EXTRA_FILES = ICON_NAMES + SPRITE_NAMES           # 15 extra root files -> 18 total
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
-# Final playable build markers: global probe/scene/touch/save-picker symbols stay in the symbol
-# table after -x (only local symbols are stripped) and the ObjC class names are runtime strings.
+# Final playable build markers. The CI link uses -Wl,-x and -dead_strip: C symbol names are gone
+# in the delivered executable (verified locally with an ld64.lld relink using the same flags), so
+# the markers are stable string literals / ObjC runtime strings that survive stripping:
+# earliest pre-main boot log, early signal/NSException handlers, fault injection hook, scene
+# classifier log, save picker, frame sampler, touch overlay and gamepad bridge classes.
 FINAL_BINARY_MARKERS = (
-    b"ps4_ios_probe_stage", b"ps4_ios_probe_mem", b"ogmd_scene_flip",
-    b"ps4_ios_touch_host_presented", b"ps4_ios_enable_save_picker",
+    b"[ios-probe] boot pre-main", b"stage=early_handlers_installed", b"OGMD_IOS_BOOT_FAULT",
+    b"[ios-touch] scene %d -> %d", b"reloadSavePickerIfNeeded", b"FrameSampler",
     b"OGMDTouchOverlayView", b"OGMDGamepadBridge",
 )
 
