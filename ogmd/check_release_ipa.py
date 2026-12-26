@@ -147,8 +147,10 @@ def main() -> int:
         check("single_payload_app", len(app_roots) == 1, app_roots)
         app_root = app_roots[0] if len(app_roots) == 1 else None
         details["app_root"] = app_root
-        outside_app = [n for n in names if app_root is None or (
-            n != app_root and not n.startswith(app_root + "/"))]
+        # Directory entries (e.g. the "Payload/" member written by Info-ZIP `zip -r`) are not
+        # files: only regular members must live inside the single .app.
+        outside_app = [i.filename for i in infos if not i.is_dir() and (
+            app_root is None or (i.filename != app_root and not i.filename.startswith(app_root + "/")))]
         check("all_files_inside_single_app", not outside_app, outside_app[:10])
 
         # Read Info.plist from the single app bundle.

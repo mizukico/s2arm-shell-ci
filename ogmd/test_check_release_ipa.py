@@ -312,6 +312,25 @@ class GateTests(unittest.TestCase):
                                                f"{APP}/Frameworks/libx.dylib": thin(ARM64)}),
                          "app_bundle_exact_files", "--require-exact-app-files")
 
+    # 34
+    def test_zip_directory_entries_are_not_files(self):
+        # Info-ZIP `zip -r Payload` writes Payload/ and Payload/OGMD.app/ directory entries.
+        # They are not files and must not trip all_files_inside_single_app.
+        ipa = self.root / "dirs.ipa"
+        with zipfile.ZipFile(ipa, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("Payload/", b"")
+            z.writestr(f"{APP}/", b"")
+            z.writestr(f"{APP}/Info.plist", plistlib.dumps(base_info()))
+            z.writestr(f"{APP}/Ogmd", thin(ARM64))
+        with zipfile.ZipFile(ipa) as z:
+            self.assertTrue(z.getinfo("Payload/").is_dir())
+        self.assert_pass(ipa)
+
+    # 35
+    def test_regular_file_at_payload_root_still_fails(self):
+        self.assert_fail(self.make_ipa(files={"Payload/stray.txt": b"x"}),
+                         "all_files_inside_single_app")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
