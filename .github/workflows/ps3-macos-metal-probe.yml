@@ -30,7 +30,13 @@ env:
 
 jobs:
   macos-metal-smoke:
-    runs-on: macos-15
+    # Both labels are arm64 macOS hosted images (note from the first run:
+    # macOS arm64 capacity is contended; the runner acquisition timeout is 15m).
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-14]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
       - name: Checkout probe branch
@@ -195,7 +201,7 @@ jobs:
             echo "- ref: \`${{ github.ref }}\`"
             echo "- commit: \`${{ github.sha }}\`"
             echo "- job status: \`${{ job.status }}\`"
-            echo "- runner: \`macos-15\` (arch reported above: \`$(uname -m)\`)"
+            echo "- runner label: \`${{ matrix.os }}\` (arch reported above: \`$(uname -m)\`)"
             echo "- upstream pin: \`${PS3RECOMP_REPO}@${PS3RECOMP_SHA}\` (MIT)"
             echo "- scope: Metal device + offscreen readback, upstream game-free host harness headless; no game data"
           } >> "$GITHUB_STEP_SUMMARY"
