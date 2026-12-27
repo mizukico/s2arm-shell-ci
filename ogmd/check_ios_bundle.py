@@ -4,7 +4,7 @@
 Pure-Python Mach-O parsing (no otool needed for the assertions); the workflow still captures
 otool -L / lipo / file / plutil text as human-readable evidence.
 
-usage: check_ios_bundle.py --app <X.app> --json <out.json> [--expected-min-os 27.0]
+usage: check_ios_bundle.py --app <X.app> --json <out.json> [--expected-min-os 26.0]
                            [--expect-executable eboot] [--expect-guest-image-bytes N]
                            [--expect-guest-image-sha256 HEX] [--require-exact-files]
 """
@@ -55,6 +55,7 @@ ICON_NAMES = tuple(f"AppIcon-{s}.png" for s in ICON_SIZES)
 SPRITE_NAMES = ("mecha_edge_anchor.png", "mecha_radar_arc.png")
 FINAL_EXTRA_FILES = ICON_NAMES + SPRITE_NAMES
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+DEFAULT_EXPECTED_MIN_OS = "26.0"
 
 
 def decode_version(v: int) -> str:
@@ -153,7 +154,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--app", required=True)
     ap.add_argument("--json", required=True)
-    ap.add_argument("--expected-min-os", default="27.0")
+    ap.add_argument("--expected-min-os", default=DEFAULT_EXPECTED_MIN_OS)
     ap.add_argument("--expect-executable", default=None)
     ap.add_argument("--expect-guest-image-bytes", type=int, default=None)
     ap.add_argument("--expect-guest-image-sha256", default=None)

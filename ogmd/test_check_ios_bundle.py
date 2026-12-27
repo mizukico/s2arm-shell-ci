@@ -18,7 +18,7 @@ def enc(major, minor, patch=0):
     return (major << 16) | (minor << 8) | patch
 
 
-def build_macho(platform=2, minos=(27, 0, 0), sdk=(27, 0, 0), cpu=mod.CPU_TYPE_ARM64,
+def build_macho(platform=2, minos=(26, 0, 0), sdk=(27, 1, 0), cpu=mod.CPU_TYPE_ARM64,
                 filetype=mod.MH_EXECUTE, dylibs=("/usr/lib/libz.1.dylib",), rpaths=(), with_version=True):
     cmds = b""
     n = 0
@@ -44,6 +44,9 @@ def build_macho(platform=2, minos=(27, 0, 0), sdk=(27, 0, 0), cpu=mod.CPU_TYPE_A
 
 
 class ParseMachoTests(unittest.TestCase):
+    def test_gate_default_min_os_is_26(self):
+        self.assertEqual(mod.DEFAULT_EXPECTED_MIN_OS, "26.0")
+
     def test_good_ios_arm64_executable(self):
         m = mod.parse_macho(build_macho())
         self.assertFalse(m["fat"])
@@ -53,8 +56,8 @@ class ParseMachoTests(unittest.TestCase):
         self.assertEqual(len(m["build_versions"]), 1)
         bv = m["build_versions"][0]
         self.assertEqual(bv["platform"], mod.PLATFORM_IOS)
-        self.assertEqual(bv["minos"], "27.0")
-        self.assertEqual(bv["sdk"], "27.0")
+        self.assertEqual(bv["minos"], "26.0")
+        self.assertEqual(bv["sdk"], "27.1")
         self.assertEqual([d["name"] for d in m["dylibs"]], ["/usr/lib/libz.1.dylib"])
         self.assertEqual(m["rpaths"], [])
 

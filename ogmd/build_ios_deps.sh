@@ -2,6 +2,8 @@
 # Build the iPhoneOS arm64 static third-party dependencies that the -target ios build links.
 #
 # usage: build_ios_deps.sh <src-checkout> <work-dir> <prefix> [manifest-out]
+# OGMD_IOS_MIN_VERSION (default 26.0; the workflow passes inputs.min_ios) sets the
+# arm64-apple-iosX.Y triple and the CMake deployment target for every static dependency.
 #
 # In-tree submodules (built for iPhoneOS arm64, placed where pkg/cli finds them):
 #   <src>/3rdparty/spirv-cross/libspirv-cross.a
@@ -38,7 +40,10 @@ step() { printf '\n== %s\n' "$*"; }
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 duration_since() { echo "$(( $(date +%s) - $1 ))s"; }
 
-IOS_TRIPLE="arm64-apple-ios27.0"
+IOS_MIN_VERSION="${OGMD_IOS_MIN_VERSION:-26.0}"
+[ "$IOS_MIN_VERSION" = "26.0" ] || die "unsupported iOS deployment target: $IOS_MIN_VERSION (expected 26.0)"
+export OGMD_IOS_MIN_VERSION="$IOS_MIN_VERSION"
+IOS_TRIPLE="arm64-apple-ios$IOS_MIN_VERSION"
 export IPHONEOS_SDKROOT="${IPHONEOS_SDKROOT:-$(xcrun --sdk iphoneos --show-sdk-path)}"
 SDK="$IPHONEOS_SDKROOT"
 [ -d "$SDK" ] || die "iPhoneOS SDK not found: $SDK"
@@ -161,7 +166,7 @@ cmake -S "$SRC/3rdparty/gcn-recompiler" -B "$GCN_BUILD" -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_SYSTEM_NAME=iOS \
   -DCMAKE_OSX_ARCHITECTURES=arm64 \
-  -DCMAKE_OSX_DEPLOYMENT_TARGET=27.0 \
+  -DCMAKE_OSX_DEPLOYMENT_TARGET="$IOS_MIN_VERSION" \
   -DCMAKE_OSX_SYSROOT=iphoneos \
   -DGCN_BUILD_TOOLS=OFF \
   "-DCMAKE_CXX_FLAGS=$prefix_flags" \
@@ -204,7 +209,7 @@ if [ ! -f "$PREFIX/lib/libfreetype.a" ]; then
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_SYSTEM_NAME=iOS \
     -DCMAKE_OSX_ARCHITECTURES=arm64 \
-    -DCMAKE_OSX_DEPLOYMENT_TARGET=27.0 \
+    -DCMAKE_OSX_DEPLOYMENT_TARGET="$IOS_MIN_VERSION" \
     -DCMAKE_OSX_SYSROOT=iphoneos \
     -DCMAKE_INSTALL_PREFIX="$PREFIX" \
     -DBUILD_SHARED_LIBS=OFF \
@@ -263,7 +268,7 @@ if [ ! -f "$PREFIX/lib/libcurl.a" ]; then
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_SYSTEM_NAME=iOS \
     -DCMAKE_OSX_ARCHITECTURES=arm64 \
-    -DCMAKE_OSX_DEPLOYMENT_TARGET=27.0 \
+    -DCMAKE_OSX_DEPLOYMENT_TARGET="$IOS_MIN_VERSION" \
     -DCMAKE_OSX_SYSROOT=iphoneos \
     -DCMAKE_INSTALL_PREFIX="$PREFIX" \
     -DBUILD_SHARED_LIBS=OFF -DBUILD_STATIC_LIBS=ON -DBUILD_CURL_EXE=OFF \
@@ -377,7 +382,7 @@ for name, path in [
 doc = {
     "schema": 1,
     "generated_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-    "target_triple": "arm64-apple-ios27.0",
+    "target_triple": "arm64-apple-ios" + os.environ["OGMD_IOS_MIN_VERSION"],
     "iphoneos_sdk": os.environ.get("OGMD_DEPS_SDK"),
     "iphoneos_sdk_version": subprocess.run(["xcrun", "--sdk", "iphoneos", "--show-sdk-version"], capture_output=True, text=True).stdout.strip(),
     "compiler": subprocess.run(["xcrun", "--sdk", "iphoneos", "clang", "--version"], capture_output=True, text=True).stdout.splitlines()[0],
