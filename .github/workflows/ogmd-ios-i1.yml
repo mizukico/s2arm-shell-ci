@@ -1,6 +1,7 @@
 name: ogmd-ios-i1
 
-# Playable iOS release build r015 (source be44ebd = 9e7cd57 + W3239 static deployment
+# Playable iOS release build r015 (source 488db87 = be44ebd + W3244 prioritized engine-state
+# map direct touch + W3245 probe-card tap drop; be44ebd = 9e7cd57 + W3239 static deployment
 # floor 17.0; 9e7cd57 = 6ea1cec + W3238 H2 test tile + R32F depth copy stamp; 6ea1cec =
 # 5c851d5 + W3232 stale color alias supersede; 5c851d5 = a778744 + W3228 default-on
 # first-hit VFX alias witnesses; a778744 = 52351a7 + W3227 default-off engine-state map
@@ -24,7 +25,7 @@ name: ogmd-ios-i1
 # INT32_MAX and above all legacy date builds (last 2026122702); it is derived by
 # ogmd/release_versioning.py, never typed as a date-like release name.
 #
-# Expected final numbers (be44ebd): Emitted 707 source files (250 assembly, 457 C) =
+# Expected final numbers (488db87): Emitted 707 source files (250 assembly, 457 C) =
 # 429 .c + 250 .s + 9 .m + 13 .mm + 6 .cpp; 707 compile + 1 LINK = 708 ninja steps.
 # platform/ios compile edges = 23 (7 .m; incl. ps4_ios_gamedata_unpack.c + touch + ogmd_present_limit.c + ogmd_back_tab.c + ogmd_touch_state_diff.c + ogmd_map_grid.c); 12 excluded .m.
 # Flat bundle = exactly 18 root files: eboot, Info.plist, guest_image.bin, 13 loose
@@ -34,9 +35,9 @@ on:
   workflow_dispatch:
     inputs:
       source_ref:
-        description: "Final integration commit in mizukico/srwog-md-android (40-hex; be44ebd)"
+        description: "Final integration commit in mizukico/srwog-md-android (40-hex; 488db87)"
         required: true
-        default: "be44ebd471b9fd0e5716dc591432b14cc2021011"
+        default: "488db870a1cefcaf6e3efac2e834bbd3c712c0f7"
         type: string
       input_tag:
         description: "Private input release tag in mizukico/ogmd-ios-build"
