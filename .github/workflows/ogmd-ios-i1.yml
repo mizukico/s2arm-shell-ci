@@ -1,8 +1,8 @@
 name: ogmd-ios-i1
 
-# Playable iOS release build r011 (source c77588a = ec6aea4 + W3186 metal export fix;
-# ec6aea4 = 6e6800f + W3169/W3171 default-on radar-less touch probe, W3172/W3178/W3183
-# default-off render-skip POC and W3179 default-off guest flip-rate override).
+# Playable iOS release build r012 (source 65a5692 = eb4ac84 + W3194 HUD false map-cursor
+# guard, scene-gated map actions and opt-in normal-map move capture; eb4ac84 = c77588a +
+# W3189/W3191 opt-in read-only touch state-diff diagnostic with vm_mutex-guarded input reads).
 # Compiles the pinned commit for -target ios on an xcode-27 runner, links the flat eboot.app,
 # gates and packages an UNSIGNED IPA (Payload/ only), publishes IPA + evidence ONLY to the
 # private release mizukico/ogmd-ios-build. No actions/upload-artifact, no public release.
@@ -21,9 +21,9 @@ name: ogmd-ios-i1
 # INT32_MAX and above all legacy date builds (last 2026122702); it is derived by
 # ogmd/release_versioning.py, never typed as a date-like release name.
 #
-# Expected final numbers (c77588a): Emitted 705 source files (250 assembly, 455 C) =
-# 427 .c + 250 .s + 9 .m + 13 .mm + 6 .cpp; 705 compile + 1 LINK = 706 ninja steps.
-# platform/ios compile edges = 21 (7 .m; incl. ps4_ios_gamedata_unpack.c + touch + ogmd_present_limit.c + ogmd_back_tab.c); 12 excluded .m.
+# Expected final numbers (65a5692): Emitted 706 source files (250 assembly, 456 C) =
+# 428 .c + 250 .s + 9 .m + 13 .mm + 6 .cpp; 706 compile + 1 LINK = 707 ninja steps.
+# platform/ios compile edges = 22 (7 .m; incl. ps4_ios_gamedata_unpack.c + touch + ogmd_present_limit.c + ogmd_back_tab.c + ogmd_touch_state_diff.c); 12 excluded .m.
 # Flat bundle = exactly 18 root files: eboot, Info.plist, guest_image.bin, 13 loose
 # AppIcon-*.png, mecha_edge_anchor.png, mecha_radar_arc.png.
 
@@ -31,9 +31,9 @@ on:
   workflow_dispatch:
     inputs:
       source_ref:
-        description: "Final integration commit in mizukico/srwog-md-android (40-hex; c77588a)"
+        description: "Final integration commit in mizukico/srwog-md-android (40-hex; 65a5692)"
         required: true
-        default: "c77588a7ac34a36a02adf55683ab1db3e137c430"
+        default: "65a569291b62f67574bcc3a69c41ae394a313aef"
         type: string
       input_tag:
         description: "Private input release tag in mizukico/ogmd-ios-build"
@@ -43,7 +43,7 @@ on:
       release:
         description: "Public release label r010..r999 (tag ogmd-ios-rNNN; IPA OGMD-iOS-rNNN.ipa; internal CFBundleVersion 2100000000+NNN)"
         required: true
-        default: "r011"
+        default: "r012"
         type: string
       bundle_id:
         description: "CFBundleIdentifier (passed to the CLI as PS4RECOMP_IOS_BUNDLE_ID)"
@@ -268,7 +268,7 @@ jobs:
           shasum -a 256 bin/ps4-recomp | tee "$EVIDENCE/ps4-recomp.sha256"
           file bin/ps4-recomp | tee -a "$EVIDENCE/ps4-recomp.sha256"
 
-      - name: Generate, compile and link -target ios (expect 705 units -> eboot.app)
+      - name: Generate, compile and link -target ios (expect 706 units -> eboot.app)
         shell: bash
         run: |
           set -euo pipefail
@@ -289,11 +289,11 @@ jobs:
           cp "$OGMD_BUILD_DIR/main.c" "$EVIDENCE/generated-main.c"
           cp "$OGMD_BUILD_DIR/hle_report.txt" "$EVIDENCE/hle_report.txt"
           python3 "$GITHUB_WORKSPACE/ogmd/summarize_ios_build.py" "$EVIDENCE/build.log" "$EVIDENCE/ios-build-summary.json" \
-            --expect-emitted 705 --expect-asm 250 --expect-c 455 --expect-compile-total 706 \
+            --expect-emitted 706 --expect-asm 250 --expect-c 456 --expect-compile-total 707 \
             | tee "$EVIDENCE/ios-build-summary.txt"
           python3 "$GITHUB_WORKSPACE/ogmd/check_ios_build_plan.py" --build-ninja "$EVIDENCE/build.ninja" \
             --main-c "$EVIDENCE/generated-main.c" --json "$EVIDENCE/ios-build-plan.json" \
-            --expect-total 705 --expect-c 427 --expect-m 9 --expect-ios-platform-m 7 --expect-ios-platform-edges 21 \
+            --expect-total 706 --expect-c 428 --expect-m 9 --expect-ios-platform-m 7 --expect-ios-platform-edges 22 \
             | tee "$EVIDENCE/ios-build-plan.txt"
 
       - name: Normalize Info.plist build identity (CFBundleVersion / CFBundleShortVersionString)
