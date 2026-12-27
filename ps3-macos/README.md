@@ -4,7 +4,9 @@ Public, branch-only probe for the PS3 macOS route. It contains no game data,
 no PS4 deliverables, no signing material and no secrets.
 
 - Workflow: `.github/workflows/ps3-macos-metal-probe.yml`, push-triggered only
-  on `ps3-macos-metal-probe`, `runs-on: macos-15`.
+  on `ps3-macos-metal-probe`, `runs-on: xcode-27` (macOS arm64 hosted runner;
+  the earlier `macos-15` attempt did not acquire a runner and `macos-14` was
+  rejected as an unsupported hosted configuration).
 - First step: reports host facts (macOS, `uname -m`, Xcode, tools, GPU) and runs
   `probe/metal_probe.m`: `MTLCopyAllDevices` / `MTLCreateSystemDefaultDevice`,
   then a windowless 64x64 offscreen clear + blit readback on Metal.
