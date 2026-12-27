@@ -1,6 +1,7 @@
 name: ogmd-ios-i1
 
-# Playable iOS release build (source 08b2968 = 5ad6298 + W3091/W3092 revert to Android-style single-tap map
+# Playable iOS release build (source 6e6800f = 08b2968 + W3164 opt-in attack-aware radar-less probe;
+# 08b2968 = 5ad6298 + W3091/W3092 revert to Android-style single-tap map
 # movement + W3093 guest_range rejection reasons/VM_EXTENT logs + opt-in map tap sample PNG).
 # Compiles the pinned commit for -target ios on an xcode-27 runner, links the flat eboot.app,
 # gates and packages an UNSIGNED IPA (Payload/ only), publishes IPA + evidence ONLY to the
@@ -20,7 +21,7 @@ name: ogmd-ios-i1
 # INT32_MAX and above all legacy date builds (last 2026122702); it is derived by
 # ogmd/release_versioning.py, never typed as a date-like release name.
 #
-# Expected final numbers (08b2968): Emitted 705 source files (250 assembly, 455 C) =
+# Expected final numbers (6e6800f): Emitted 705 source files (250 assembly, 455 C) =
 # 427 .c + 250 .s + 9 .m + 13 .mm + 6 .cpp; 705 compile + 1 LINK = 706 ninja steps.
 # platform/ios compile edges = 21 (7 .m; incl. ps4_ios_gamedata_unpack.c + touch + ogmd_present_limit.c + ogmd_back_tab.c); 12 excluded .m.
 # Flat bundle = exactly 18 root files: eboot, Info.plist, guest_image.bin, 13 loose
@@ -30,9 +31,9 @@ on:
   workflow_dispatch:
     inputs:
       source_ref:
-        description: "Final integration commit in mizukico/srwog-md-android (40-hex; 08b2968)"
+        description: "Final integration commit in mizukico/srwog-md-android (40-hex; 6e6800f)"
         required: true
-        default: "08b2968ad81761eb39a13e00461af9c9e9ae9a23"
+        default: "6e6800f4d547adead31c75fcea8da0c0c9b2ae7c"
         type: string
       input_tag:
         description: "Private input release tag in mizukico/ogmd-ios-build"
