@@ -1,0 +1,77 @@
+name: ogmd-r015-metal-tests
+
+# W3242: macOS Metal regression for the r015 source candidate be44ebd.
+# Standalone temporary-branch workflow; it does not touch the r015 build workflow
+# (ogmd-ios-i1.yml) and never runs game code. The native Metal test binaries are
+# compiled and executed by the repository's own Go tests (pkg/runtime).
+on:
+  push:
+    branches:
+      - r015-metal-tests
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  metal:
+    name: Native Metal regressions (r015 be44ebd)
+    runs-on: xcode-27
+    timeout-minutes: 120
+    steps:
+      - name: Checkout r015 source candidate (be44ebd)
+        uses: actions/checkout@v4
+        with:
+          repository: mizukico/srwog-md-android
+          ref: be44ebd471b9fd0e5716dc591432b14cc2021011
+          path: src
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Set up Go 1.27.1
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.1"
+          cache: false
+
+      - name: Host and Metal device facts
+        shell: bash
+        run: |
+          set -euo pipefail
+          EVIDENCE="$RUNNER_TEMP/ogmd-r015-metal-evidence"
+          mkdir -p "$EVIDENCE"
+          sw_vers | tee "$EVIDENCE/host.txt"
+          uname -m | tee -a "$EVIDENCE/host.txt"
+          xcodebuild -version | tee -a "$EVIDENCE/host.txt"
+          xcrun --sdk macosx --show-sdk-version | tee -a "$EVIDENCE/host.txt"
+          clang++ --version | head -2 | tee -a "$EVIDENCE/host.txt"
+          go version | tee -a "$EVIDENCE/host.txt"
+          system_profiler SPDisplaysDataType 2>/dev/null | head -30 | tee "$EVIDENCE/gpu.txt" || true
+          test "$(git -C src rev-parse HEAD)" = "be44ebd471b9fd0e5716dc591432b14cc2021011"
+          echo "source=$(git -C src rev-parse HEAD)" | tee -a "$EVIDENCE/host.txt"
+          echo "EVIDENCE=$EVIDENCE" >> "$GITHUB_ENV"
+
+      - name: Run native Metal unit tests for real (no cache)
+        id: metal
+        shell: bash
+        working-directory: src
+        run: |
+          set -euo pipefail
+          LOG="$EVIDENCE/metal-tests.log"
+          set +e
+          go test ./pkg/runtime -run '^TestMetal(SameAddressOwner|RenderedVolume|RenderTargetPrefix|ColorTargetAlias|PackedMipChain)$' -count=1 -v 2>&1 | tee "$LOG"
+          rc=${PIPESTATUS[0]}
+          set -e
+          echo "go_test_rc=$rc"
+          pass=$(grep -c '^--- PASS: TestMetal' "$LOG" || true)
+          skip=$(grep -c '^--- SKIP: TestMetal' "$LOG" || true)
+          fail=$(grep -c '^--- FAIL: TestMetal' "$LOG" || true)
+          echo "metal_pass=$pass metal_skip=$skip metal_fail=$fail"
+          grep -E '^--- (PASS|SKIP|FAIL): TestMetal' "$LOG" || true
+          echo "runtime-metal-pass=$pass skipped=$skip failed=$fail" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$rc" -ne 0 ]; then exit "$rc"; fi
+          if [ "$fail" -ne 0 ]; then exit 1; fi
+          if [ "$pass" -ne 5 ]; then echo "expected 5 passing Metal tests, got $pass" >&2; exit 1; fi
+          if [ "$skip" -ne 0 ]; then echo "a Metal test was skipped; not verified" >&2; exit 1; fi
+          grep -q '^ok.*ps4-recomp/pkg/runtime' "$LOG"
+          echo "verified: $pass native Metal tests executed and passed (-count=1)"
