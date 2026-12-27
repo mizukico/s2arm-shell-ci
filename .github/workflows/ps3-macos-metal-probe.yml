@@ -35,7 +35,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-14]
+        # macos-14 was rejected as an unsupported hosted configuration
+        # (macos-14-arm64-us-default); both labels below previously existed.
+        os: [macos-15, xcode-27]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
