@@ -195,6 +195,40 @@ jobs:
           fi
           exit 0
 
+      - name: Deeper headless Metal harness tests (upstream macos.yml modes)
+        shell: bash
+        run: |
+          set +e
+          BIN="$RUNNER_TEMP/ps3recomp-build/ps3recomp_host"
+          OUT="$RUNNER_TEMP/ps3macos"
+          RESULTS="$OUT/deeper_results.txt"
+          : > "$RESULTS"
+          FAIL=0
+          for MODE in --depth --quads --rtt --tex --shader; do
+            NAME="${MODE#--}"
+            LOG="$OUT/host_${NAME}.log"
+            PS3RECOMP_METAL_HEADLESS=1 "$BIN" "$MODE" > "$LOG" 2>&1
+            RC=$?
+            echo "$MODE rc=$RC" | tee -a "$RESULTS"
+            grep -E '^\[host\] (presented pixel|clear colour through|draws through guest|backend)|^\[RSX metal\] headless' "$LOG" | tail -8 | sed 's/^/    /' | tee -a "$RESULTS"
+            if [ "$NAME" = "shader" ] && ! grep -qE 'draws through guest programs: [1-9][0-9]* OK' "$LOG"; then
+              echo "    SHADER_CHECK_FAILED: guest shader path was not exercised" | tee -a "$RESULTS"
+              RC=1
+            fi
+            if [ "$RC" -ne 0 ]; then
+              FAIL=1
+              echo "---- tail $NAME ----" >> "$RESULTS"
+              tail -25 "$LOG" >> "$RESULTS"
+            fi
+          done
+          {
+            echo "### Deeper headless Metal harness tests (no game data)"
+            echo '```'
+            cat "$RESULTS"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$FAIL"
+
       - name: Summary
         if: always()
         shell: bash
