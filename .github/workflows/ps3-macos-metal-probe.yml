@@ -1,0 +1,201 @@
+name: ps3-macos-metal-probe
+
+# PS3 macOS arm64 / Metal bring-up probe, branch-only on ps3-macos-metal-probe.
+# Push-triggered from that branch (not present on main; no workflow_dispatch).
+# No game data is fetched or uploaded: it compiles the pinned public upstream
+# sp00nznet/ps3recomp source and runs its game-free synthetic harness headless.
+# No secrets, no artifact/release uploads; never opens a GUI window.
+
+on:
+  push:
+    branches:
+      - ps3-macos-metal-probe
+    paths:
+      - "ps3-macos/**"
+      - ".github/workflows/ps3-macos-metal-probe.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ps3-macos-metal-probe-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PS3RECOMP_REPO: sp00nznet/ps3recomp
+  PS3RECOMP_SHA: 12cba1abde54b07a7415eb254620b341b3b23d46
+  HOMEBREW_NO_AUTO_UPDATE: "1"
+  HOMEBREW_NO_ANALYTICS: "1"
+  HOMEBREW_NO_INSTALL_CLEANUP: "1"
+
+jobs:
+  macos-metal-smoke:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - name: Checkout probe branch
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Host facts (macOS, arch, Xcode, SDK, tools)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/ps3macos"
+          OUT="$RUNNER_TEMP/ps3macos/host_facts.log"
+          {
+            echo "=== host ==="
+            sw_vers
+            uname -a
+            echo "arch=$(uname -m)"
+            echo "ncpu=$(sysctl -n hw.ncpu 2>/dev/null || echo 0)"
+            echo "mem_bytes=$(sysctl -n hw.memsize 2>/dev/null || echo 0)"
+            echo "cpu=$(sysctl -n machdep.cpu.brand_string 2>/dev/null || echo unknown)"
+            echo "runner=${RUNNER_NAME:-unset} image=${ImageOS:-unset}/${ImageVersion:-unset} arch=${RUNNER_ARCH:-unset}"
+            echo "=== gpu / display ==="
+            system_profiler SPDisplaysDataType 2>/dev/null | sed -n '1,40p' || true
+            echo "=== xcode ==="
+            xcode-select -p
+            xcodebuild -version
+            xcrun --show-sdk-path
+            xcrun --show-sdk-version
+            xcrun clang --version | head -2
+            echo "=== tools ==="
+            echo "cmake=$(cmake --version 2>/dev/null | head -1 || echo absent)"
+            echo "ninja=$(ninja --version 2>/dev/null || echo absent)"
+            echo "python3=$(python3 --version 2>&1 || echo absent)"
+            echo "brew=$(brew --version 2>/dev/null | head -1 || echo absent)"
+            echo "brew_prefix=$(brew --prefix 2>/dev/null || echo absent)"
+          } | tee "$OUT"
+          cat "$OUT" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Metal device + offscreen render/readback probe (headless)
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT="$RUNNER_TEMP/ps3macos"
+          xcrun clang -Wall -Wextra -O1 -fobjc-arc \
+            -framework Foundation -framework Metal \
+            -o "$OUT/metal_probe" ps3-macos/probe/metal_probe.m
+          "$OUT/metal_probe" | tee "$OUT/metal_probe.log"
+          {
+            echo "### Metal device + offscreen readback"
+            echo '```'
+            cat "$OUT/metal_probe.log"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Fetch pinned upstream ps3recomp source (MIT, no game data)
+        shell: bash
+        run: |
+          set -euo pipefail
+          SRC="$RUNNER_TEMP/ps3recomp"
+          mkdir -p "$SRC"
+          curl -fsSL --retry 3 \
+            "https://github.com/${PS3RECOMP_REPO}/archive/${PS3RECOMP_SHA}.tar.gz" \
+            -o "$RUNNER_TEMP/ps3recomp.tar.gz"
+          echo "upstream_tarball_sha256=$(shasum -a 256 "$RUNNER_TEMP/ps3recomp.tar.gz" | awk '{print $1}')"
+          echo "upstream_tarball_bytes=$(wc -c < "$RUNNER_TEMP/ps3recomp.tar.gz" | tr -d ' ')"
+          tar -xzf "$RUNNER_TEMP/ps3recomp.tar.gz" --strip-components=1 -C "$SRC"
+          echo "upstream_source_top:"
+          ls -1 "$SRC" | head -30
+          grep -n 'project(ps3recomp_runtime' "$SRC/CMakeLists.txt" | head -1 || true
+          grep -n 'VERSION ' "$SRC/CMakeLists.txt" | head -3 || true
+
+      - name: Install SDL2 (required) and optional shader tools
+        shell: bash
+        run: |
+          set -uo pipefail
+          echo "brew=$(command -v brew || true)"
+          if ! command -v brew >/dev/null 2>&1; then
+            echo "brew absent: cannot install SDL2"
+            exit 1
+          fi
+          for PKG in sdl2 glslang spirv-cross; do
+            if brew list --versions "$PKG" >/dev/null 2>&1; then
+              echo "INSTALLED $PKG $(brew list --versions "$PKG" | head -1)"
+            else
+              if brew install "$PKG"; then
+                echo "INSTALLED $PKG"
+              else
+                echo "INSTALL_FAILED $PKG"
+              fi
+            fi
+          done
+          if ! brew list --versions sdl2 >/dev/null 2>&1; then
+            echo "SDL2 missing after install: required by ps3recomp on non-Windows"
+            exit 1
+          fi
+          echo "SDL2_PREFIX=$(brew --prefix sdl2)"
+          ls -d "$(brew --prefix sdl2)"/lib/cmake/SDL2 2>/dev/null || true
+          echo "glslang_prefix=$(brew --prefix glslang 2>/dev/null || echo absent)"
+          echo "spirv_cross_prefix=$(brew --prefix spirv-cross 2>/dev/null || echo absent)"
+
+      - name: Configure and build ps3recomp_host for macOS arm64
+        shell: bash
+        run: |
+          set -euo pipefail
+          SRC="$RUNNER_TEMP/ps3recomp"
+          BUILD="$RUNNER_TEMP/ps3recomp-build"
+          OUT="$RUNNER_TEMP/ps3macos"
+          BREW="$(brew --prefix)"
+          SDL2_PREFIX="$(brew --prefix sdl2)"
+          echo "cmake=$(cmake --version | head -1) ninja=$(ninja --version)"
+          cmake -S "$SRC" -B "$BUILD" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_PREFIX_PATH="${BREW};${SDL2_PREFIX}" \
+            -DSDL2_DIR="${SDL2_PREFIX}/lib/cmake/SDL2" \
+            -DPS3RECOMP_BUILD_TESTS=OFF \
+            -DPS3RECOMP_FIBER_BACKEND=aarch64 \
+            -DPS3RECOMP_FFMPEG_RUNTIME=OFF \
+            2>&1 | tee "$OUT/cmake_configure.log"
+          cmake --build "$BUILD" --target ps3recomp_host --parallel 4 \
+            2>&1 | tee "$OUT/cmake_build.log"
+          BIN="$BUILD/ps3recomp_host"
+          ls -l "$BIN"
+          file "$BIN"
+          echo "lipo_archs=$(lipo -archs "$BIN")"
+
+      - name: Run ps3recomp_host headless (Metal offscreen, no game data)
+        shell: bash
+        run: |
+          set +e
+          BIN="$RUNNER_TEMP/ps3recomp-build/ps3recomp_host"
+          OUT="$RUNNER_TEMP/ps3macos"
+          PS3RECOMP_METAL_HEADLESS=1 "$BIN" --frames=2 > "$OUT/host_headless_clear.log" 2>&1
+          RC_CLEAR=$?
+          echo "host_headless_clear_rc=$RC_CLEAR"
+          sed -n '1,120p' "$OUT/host_headless_clear.log"
+          PS3RECOMP_METAL_HEADLESS=1 "$BIN" --draw --frames=2 > "$OUT/host_headless_draw.log" 2>&1
+          RC_DRAW=$?
+          echo "host_headless_draw_rc=$RC_DRAW"
+          sed -n '1,120p' "$OUT/host_headless_draw.log"
+          {
+            echo "### ps3recomp_host headless runs (Metal, synthetic command stream, no game data)"
+            echo "- clear-only rc: $RC_CLEAR"
+            echo "- draw rc: $RC_DRAW"
+            echo '```'
+            grep -E '^\[host\]|^\[RSX metal\]' "$OUT/host_headless_clear.log" | tail -12 || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$RC_CLEAR" -ne 0 ]; then
+            echo "headless clear smoke failed"
+            exit "$RC_CLEAR"
+          fi
+          exit 0
+
+      - name: Summary
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "## ps3-macos-metal-probe"
+            echo "- ref: \`${{ github.ref }}\`"
+            echo "- commit: \`${{ github.sha }}\`"
+            echo "- job status: \`${{ job.status }}\`"
+            echo "- runner: \`macos-15\` (arch reported above: \`$(uname -m)\`)"
+            echo "- upstream pin: \`${PS3RECOMP_REPO}@${PS3RECOMP_SHA}\` (MIT)"
+            echo "- scope: Metal device + offscreen readback, upstream game-free host harness headless; no game data"
+          } >> "$GITHUB_STEP_SUMMARY"
