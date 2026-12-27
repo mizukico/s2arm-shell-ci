@@ -1,0 +1,185 @@
+name: ps3-ios17-probe
+
+# PS3 iOS compile probe, living only on branch ps3-ios17-probe.
+# Push-triggered from that branch; intentionally not present on main and not
+# dispatchable from main. It never touches PS4 release workflows, tags or assets,
+# uses no repository secrets, and compiles code only (no game data, no device run).
+
+on:
+  push:
+    branches:
+      - ps3-ios17-probe
+    paths:
+      - "ps3-ios/**"
+      - ".github/workflows/ps3-ios17-probe.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ps3-ios17-probe-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ios17-compile-probe:
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - name: Checkout probe branch
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Host and Xcode facts
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "=== host ==="
+          sw_vers
+          uname -sm
+          echo "runner_arch=${RUNNER_ARCH:-unset} image=${ImageOS:-unset}/${ImageVersion:-unset}"
+          echo "ncpu=$(sysctl -n hw.ncpu 2>/dev/null || echo 0) mem_bytes=$(sysctl -n hw.memsize 2>/dev/null || echo 0)"
+          echo "=== xcode ==="
+          xcode-select -p
+          xcodebuild -version
+          SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
+          echo "iphoneos_sdk_path=$SDK"
+          echo "iphoneos_sdk_version=$(xcrun --sdk iphoneos --show-sdk-version)"
+          echo "iphoneos_clang=$(xcrun -sdk iphoneos clang --version | head -1)"
+          echo "metal_clang=$(xcrun -sdk iphoneos metal --version 2>&1 | head -1 || true)"
+          echo "sdk_default_deployment_target=$(/usr/libexec/PlistBuddy -c 'Print :DefaultDeploymentTarget' "$SDK/SDKSettings.plist" 2>/dev/null || echo unknown)"
+          echo "sdk_min_deployment_target=$(/usr/libexec/PlistBuddy -c 'Print :SupportedTargets:iphoneos:MinimumDeploymentTarget' "$SDK/SDKSettings.plist" 2>/dev/null || echo unknown)"
+          echo "=== tools ==="
+          echo "cmake=$(cmake --version 2>/dev/null | head -1 || echo absent)"
+          echo "ninja=$(ninja --version 2>/dev/null || echo absent)"
+          echo "python3=$(python3 --version 2>&1 || echo absent)"
+
+      - name: Compile ObjC/UIKit/Metal and C++20 probes at iOS 17.0
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
+          OUT="$RUNNER_TEMP/ps3ios17"
+          mkdir -p "$OUT"
+          xcrun -sdk iphoneos clang -target arm64-apple-ios17.0 -isysroot "$SDK" \
+            -std=gnu17 -fobjc-arc -O0 -g0 \
+            -Werror=unguarded-availability-new -Wall -Wextra \
+            -c ps3-ios/probe/ios17_host_probe.m -o "$OUT/ios17_host_probe.o"
+          xcrun -sdk iphoneos clang -target arm64-apple-ios17.0 -isysroot "$SDK" \
+            -std=gnu++20 -O0 -g0 -Wall -Wextra \
+            -c ps3-ios/probe/ios17_cpp_probe.cpp -o "$OUT/ios17_cpp_probe.o"
+          file "$OUT/ios17_host_probe.o" "$OUT/ios17_cpp_probe.o"
+          xcrun vtool -show-build "$OUT/ios17_host_probe.o" || true
+          python3 - "$OUT/ios17_host_probe.o" "$OUT/ios17_cpp_probe.o" <<'PY'
+          import subprocess
+          import sys
+
+          ok = True
+          for path in sys.argv[1:]:
+              text = subprocess.check_output(["xcrun", "otool", "-l", path], text=True)
+              lines = [line.strip() for line in text.splitlines()]
+              info = {}
+              for i, line in enumerate(lines):
+                  if line == "cmd LC_BUILD_VERSION":
+                      for nxt in lines[i + 1:i + 8]:
+                          parts = nxt.split()
+                          if len(parts) == 2 and parts[0] in ("platform", "minos", "sdk"):
+                              info[parts[0]] = parts[1]
+                      break
+              print("BUILD_VERSION %s: %s" % (path, info))
+              plat = info.get("platform", "").upper()
+              minos = info.get("minos", "")
+              if plat not in ("2", "IOS", "PLATFORM_IOS") or not minos.startswith("17.0"):
+                  print("FAIL: expected iOS platform and minos 17.0 for %s" % path)
+                  ok = False
+          sys.exit(0 if ok else 1)
+          PY
+
+      - name: CMake iOS toolchain probe (deployment target 17.0)
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v cmake >/dev/null 2>&1; then
+            echo "cmake absent on runner: CMake probe skipped"
+            exit 0
+          fi
+          SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
+          OUT="$RUNNER_TEMP/ps3ios17/cmake"
+          echo "cmake: $(cmake --version | head -1)"
+          echo "ninja: $(ninja --version 2>/dev/null || echo absent)"
+          cmake -S ps3-ios/probe/cmake -B "$OUT" -G Ninja \
+            -DCMAKE_SYSTEM_NAME=iOS \
+            -DCMAKE_OSX_SYSROOT="$SDK" \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=17.0 \
+            -DCMAKE_BUILD_TYPE=Release
+          echo "--- CMakeCache deployment settings ---"
+          grep -E '^CMAKE_OSX_(DEPLOYMENT_TARGET|ARCHITECTURES|SYSROOT):' "$OUT/CMakeCache.txt"
+          cmake --build "$OUT" --verbose
+          OBJ="$(find "$OUT" -name 'probe_lib.c.o' -print -quit)"
+          test -n "$OBJ"
+          file "$OBJ"
+          xcrun vtool -show-build "$OBJ" || true
+          python3 - "$OBJ" <<'PY'
+          import subprocess
+          import sys
+
+          path = sys.argv[1]
+          text = subprocess.check_output(["xcrun", "otool", "-l", path], text=True)
+          lines = [line.strip() for line in text.splitlines()]
+          info = {}
+          for i, line in enumerate(lines):
+              if line == "cmd LC_BUILD_VERSION":
+                  for nxt in lines[i + 1:i + 8]:
+                      parts = nxt.split()
+                      if len(parts) == 2 and parts[0] in ("platform", "minos", "sdk"):
+                          info[parts[0]] = parts[1]
+                  break
+          print("CMAKE_OBJECT_BUILD_VERSION:", info)
+          plat = info.get("platform", "").upper()
+          minos = info.get("minos", "")
+          if plat not in ("2", "IOS", "PLATFORM_IOS") or not minos.startswith("17.0"):
+              print("FAIL: CMake object is not iOS / minos 17.0")
+              sys.exit(1)
+          PY
+
+      - name: MSL compile probes (informational)
+        shell: bash
+        run: |
+          set -u
+          OUT="$RUNNER_TEMP/ps3ios17/msl"
+          mkdir -p "$OUT"
+          SUMMARY="$RUNNER_TEMP/ps3ios17/msl_results.txt"
+          : > "$SUMMARY"
+          for SPEC in "msl21_basic.metal metal2.1" "msl21_basic.metal metal3.1" "msl21_precise.metal metal2.1" "msl21_precise.metal metal3.1"; do
+            set -- $SPEC
+            SRC="$1"
+            STD="$2"
+            NAME="${SRC%.metal}_${STD}"
+            if xcrun -sdk iphoneos metal -std="$STD" -c "ps3-ios/probe/msl/$SRC" -o "$OUT/$NAME.air" > "$OUT/$NAME.log" 2>&1; then
+              echo "MSL_PASS $SRC -std=$STD -> $NAME.air" | tee -a "$SUMMARY"
+            else
+              echo "MSL_FAIL $SRC -std=$STD" | tee -a "$SUMMARY"
+              sed -n '1,24p' "$OUT/$NAME.log" | sed 's/^/    /' | tee -a "$SUMMARY"
+            fi
+          done
+          {
+            echo "### MSL compile probes (informational)"
+            echo '```'
+            cat "$SUMMARY"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit 0
+
+      - name: Summary
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "## ps3-ios17 compile probe"
+            echo "- ref: \`${{ github.ref }}\`"
+            echo "- commit: \`${{ github.sha }}\`"
+            echo "- job status: \`${{ job.status }}\`"
+            echo "- compile target: arm64-apple-ios17.0 (deployment target 17.0)"
+            echo "- scope: compile-only; no game data, no device execution, no signing"
+          } >> "$GITHUB_STEP_SUMMARY"
