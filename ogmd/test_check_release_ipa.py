@@ -437,6 +437,49 @@ class GateTests(unittest.TestCase):
         bare = b"\xcf\xfa\xed\xfe" + struct.pack("<I", ARM64) + b"\x00" * (4096 - 8)
         self.assert_fail(self.make_ipa(main=bare), "final_feature_markers_in_executable")
 
+    # 48 -- rNNN public release label + independent monotonic internal build
+    def test_r010_release_label_and_internal_build_pass(self):
+        result = self.assert_pass(
+            self.make_ipa(info=base_info(CFBundleShortVersionString="r010",
+                                         CFBundleVersion="2100000010")),
+            "--expect-version", "r010", "--expect-build", "2100000010",
+            "--previous-build-number", "2026122702")
+        checks = {c["name"]: c["status"] for c in result["checks"]}
+        self.assertEqual(result["checks_total"], 46)  # 45 legacy baseline checks + rNNN mapping
+        self.assertEqual(result["details"]["build_number"], 2100000010)
+        self.assertEqual(result["details"]["release_label"], "r010")
+        self.assertEqual(result["details"]["expected_release_build"], 2100000010)
+        for name in ("short_version_syntax", "short_version_matches_expected",
+                     "build_version_is_integer", "release_build_number_mapping",
+                     "build_number_monotonic", "build_number_matches_expected"):
+            self.assertEqual(checks[name], "PASS", name)
+
+    # 49
+    def test_r010_build_must_match_release_mapping(self):
+        self.assert_fail(
+            self.make_ipa(info=base_info(CFBundleShortVersionString="r010",
+                                         CFBundleVersion="2100000011")),
+            "release_build_number_mapping", "--expect-version", "r010",
+            "--previous-build-number", "2026122702")
+
+    # 50
+    def test_r010_cannot_be_below_legacy_installed_build(self):
+        # A wrong build (equal to the legacy last build) must fail monotonic even though it
+        # also fails the rNNN mapping; previous is the real installed CFBundleVersion.
+        self.assert_fail(
+            self.make_ipa(info=base_info(CFBundleShortVersionString="r010",
+                                         CFBundleVersion="2026122702")),
+            "build_number_monotonic", "--expect-version", "r010",
+            "--previous-build-number", "2026122702")
+
+    # 51
+    def test_invalid_release_labels_fail_short_version_syntax(self):
+        for bad in ("r10", "R010", "r0100", "r009", "r000", "r010-rc", "r010.0", "r01a"):
+            with self.subTest(short_version=bad):
+                self.assert_fail(
+                    self.make_ipa(info=base_info(CFBundleShortVersionString=bad)),
+                    "short_version_syntax")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

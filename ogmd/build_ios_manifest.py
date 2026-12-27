@@ -118,6 +118,7 @@ def main() -> int:
     doc = {
         "schema": 1,
         "stage": "final-ios-unsigned-ipa",
+        "release": args.version,
         "generated_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "verdict": "PASS" if (gate.get("verdict") == "PASS" and bundle.get("verdict") == "PASS"
                                and bundle_extracted.get("verdict") == "PASS") else "FAIL",
@@ -136,13 +137,19 @@ def main() -> int:
             "workflow_sha": host.get("workflow_sha"),
         },
         "identity": {
+            "release": args.version,
+            "public_version": args.version,
             "bundle_id": args.bundle_id,
             "short_version": args.version,
             "build_number": args.build,
+            "internal_build_number": args.build,
             "min_ios": args.min_ios,
-            "plist_normalization": "CI sets CFBundleShortVersionString/CFBundleVersion from the "
-                                   "dispatch inputs (the CLI default CFBundleVersion is the SFO APP_VER, "
-                                   "which is not the monotonic integer build number the gate requires).",
+            "version_scheme": "CFBundleShortVersionString is the public rNNN release label; "
+                              "CFBundleVersion is the independent numeric internal build "
+                              "2100000000 + int(NNN) (r010 -> 2100000010), monotonic across releases.",
+            "plist_normalization": "CI derives the release identity from the release input via "
+                                   "release_versioning.py and writes CFBundleShortVersionString=rNNN "
+                                   "and CFBundleVersion=2100000000+NNN over the CLI's SFO defaults.",
         },
         "artifacts": {
             "ipa": ipa_asset,
@@ -212,6 +219,9 @@ def main() -> int:
             "Metal/UIKit runtime behaviour on device, touch input and audio were not exercised.",
             "curl is HTTP-only (built without TLS); HTTPS is not available in this build.",
             "No iPhone performance or memory measurement.",
+            "CFBundleShortVersionString uses the public rNNN label, which is non-numeric and does not "
+            "match Apple's documented numeric-only format; App Store Connect validation is not targeted. "
+            "Device/sideload acceptance of the non-numeric short version is not verified here.",
         ],
         "notes": [
             "Final playable IPA: Payload/eboot.app has exactly 18 root files: eboot, Info.plist, guest_image.bin, "
@@ -225,8 +235,10 @@ def main() -> int:
             "the gate accepts it only at the app root with that exact size and sha256.",
             "All third-party libraries are static iPhoneOS arm64 archives built on the runner from pinned sources; "
             "otool -L lists only system dylibs/frameworks.",
-            "CFBundleVersion is the CI build number (monotonic across private iOS releases); CFBundleIdentifier "
-            "is passed through PS4RECOMP_IOS_BUNDLE_ID.",
+            "CFBundleShortVersionString is the public release label rNNN (r010, r011, ...). "
+            "CFBundleVersion is the internal numeric build 2100000000+NNN (monotonic across private iOS releases; "
+            "r010=2100000010 is above legacy date builds such as 2026122702). CFBundleIdentifier is passed "
+            "through PS4RECOMP_IOS_BUNDLE_ID.",
             "No Actions artifact or public release was used; all artifacts are assets of this private release.",
         ],
     }

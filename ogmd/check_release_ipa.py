@@ -4,6 +4,10 @@
 The gate refuses to pass an IPA that has anything outside Payload/, a non-arm64
 Mach-O, game data, a code signature/provisioning profile, JIT/get-task-allow
 entitlements, missing Info.plist keys, or a non-monotonic build number.
+
+CFBundleShortVersionString accepts the public rNNN release label (r010, r011, ...) in
+addition to the legacy numeric dotted form. For rNNN the gate also requires the
+internal CFBundleVersion to equal 2100000000 + NNN (r010 -> 2100000010).
 """
 
 from __future__ import annotations
@@ -53,6 +57,10 @@ FINAL_BINARY_MARKERS = (
     b"[ios-diag]",              # W3087/W3089 Documents/PS4Recomp/diag.env diagnostics
     b"gnm_capture_next.flag",   # W3089 file-triggered GNM target dump
 )
+
+# Public rNNN release label and its independent numeric CFBundleVersion mapping.
+RELEASE_LABEL_RE = re.compile(r"r(?:0[1-9][0-9]|[1-9][0-9]{2})")
+RELEASE_BUILD_BASE = 2100000000
 
 
 def is_png(data: bytes) -> bool:
@@ -215,7 +223,11 @@ def main() -> int:
         check("bundle_package_type_APPL", info.get("CFBundlePackageType") == "APPL", info.get("CFBundlePackageType"))
         check("LSRequiresIPhoneOS_true", info.get("LSRequiresIPhoneOS") is True, info.get("LSRequiresIPhoneOS"))
         short_version = str(info.get("CFBundleShortVersionString", ""))
-        check("short_version_syntax", bool(re.fullmatch(r"\d+(\.\d+){0,3}", short_version)), short_version)
+        short_version_ok = bool(
+            re.fullmatch(r"\d+(\.\d+){0,3}", short_version)
+            or RELEASE_LABEL_RE.fullmatch(short_version)
+        )
+        check("short_version_syntax", short_version_ok, short_version)
         if args.expect_version:
             check("short_version_matches_expected", short_version == args.expect_version,
                   f"{short_version} vs {args.expect_version}")
@@ -223,6 +235,12 @@ def main() -> int:
         check("build_version_is_integer", bool(re.fullmatch(r"\d+", build_raw)), build_raw)
         build_int = int(build_raw) if build_raw.isdigit() else -1
         details["build_number"] = build_int
+        if RELEASE_LABEL_RE.fullmatch(short_version):
+            expected_release_build = RELEASE_BUILD_BASE + int(short_version[1:])
+            details["release_label"] = short_version
+            details["expected_release_build"] = expected_release_build
+            check("release_build_number_mapping", build_int == expected_release_build,
+                  f"{short_version} -> {expected_release_build}; plist CFBundleVersion={build_raw}")
         check("build_number_monotonic", build_int > args.previous_build_number,
               f"build={build_int} previous={args.previous_build_number}")
         if args.expect_build is not None:

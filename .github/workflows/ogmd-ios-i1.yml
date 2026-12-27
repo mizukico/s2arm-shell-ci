@@ -1,6 +1,6 @@
 name: ogmd-ios-i1
 
-# FINAL playable iOS build (source 08b2968 = 5ad6298 + W3091/W3092 revert to Android-style single-tap map
+# Playable iOS release build (source 08b2968 = 5ad6298 + W3091/W3092 revert to Android-style single-tap map
 # movement + W3093 guest_range rejection reasons/VM_EXTENT logs + opt-in map tap sample PNG).
 # Compiles the pinned commit for -target ios on an xcode-27 runner, links the flat eboot.app,
 # gates and packages an UNSIGNED IPA (Payload/ only), publishes IPA + evidence ONLY to the
@@ -12,6 +12,13 @@ name: ogmd-ios-i1
 # (bundle id, version, build, display name) comes from the dispatch inputs via
 # normalize_ios_plist.py (the CLI's SFO default is overridden).
 # No PS4_SCREENSHOT_* env is set anywhere: engine screenshot cadence is off by default.
+#
+# Public release labels are rNNN (r010, r011, ...): release tag ogmd-ios-rNNN, IPA
+# OGMD-iOS-rNNN.ipa, evidence ogmd-ios-rNNN-evidence-<run>-<attempt>.zip and
+# CFBundleShortVersionString = rNNN. The internal numeric CFBundleVersion is
+# 2100000000 + NNN (r010 -> 2100000010), independent of the public label, below
+# INT32_MAX and above all legacy date builds (last 2026122702); it is derived by
+# ogmd/release_versioning.py, never typed as a date-like release name.
 #
 # Expected final numbers (08b2968): Emitted 705 source files (250 assembly, 455 C) =
 # 427 .c + 250 .s + 9 .m + 13 .mm + 6 .cpp; 705 compile + 1 LINK = 706 ninja steps.
@@ -32,15 +39,10 @@ on:
         required: true
         default: "ogmd-input-20261226"
         type: string
-      build_number:
-        description: "CFBundleVersion (must be greater than the previous private iOS build)"
+      release:
+        description: "Public release label r010..r999 (tag ogmd-ios-rNNN; IPA OGMD-iOS-rNNN.ipa; internal CFBundleVersion 2100000000+NNN)"
         required: true
-        default: "2026122702"
-        type: string
-      app_version:
-        description: "CFBundleShortVersionString"
-        required: true
-        default: "1.0.0"
+        default: "r010"
         type: string
       bundle_id:
         description: "CFBundleIdentifier (passed to the CLI as PS4RECOMP_IOS_BUNDLE_ID)"
@@ -69,7 +71,7 @@ env:
 
 jobs:
   ios-arm64:
-    name: Build, gate and privately archive the unsigned OGMD iOS FINAL IPA
+    name: Build, gate and privately archive the unsigned OGMD iOS IPA
     runs-on: xcode-27
     timeout-minutes: 360
     steps:
@@ -82,19 +84,17 @@ jobs:
         shell: bash
         env:
           IN_SOURCE_REF: ${{ inputs.source_ref }}
-          IN_BUILD_NUMBER: ${{ inputs.build_number }}
-          IN_APP_VERSION: ${{ inputs.app_version }}
+          IN_RELEASE: ${{ inputs.release }}
           IN_BUNDLE_ID: ${{ inputs.bundle_id }}
           IN_MIN_IOS: ${{ inputs.min_ios }}
         run: |
           set -euo pipefail
           [[ "$IN_SOURCE_REF" =~ ^[0-9a-f]{40}$ ]] || { echo "source_ref must be a 40-hex commit: $IN_SOURCE_REF" >&2; exit 1; }
-          [[ "$IN_BUILD_NUMBER" =~ ^[0-9]+$ ]] || { echo "build_number must be an integer: $IN_BUILD_NUMBER" >&2; exit 1; }
-          [[ "$IN_APP_VERSION" =~ ^[0-9]+(\.[0-9]+){0,3}$ ]] || { echo "app_version must be numeric dotted: $IN_APP_VERSION" >&2; exit 1; }
+          [[ "$IN_RELEASE" =~ ^r(0[1-9][0-9]|[1-9][0-9]{2})$ ]] || { echo "release must be r010..r999 (rNNN): $IN_RELEASE" >&2; exit 1; }
           [[ "$IN_BUNDLE_ID" =~ ^[A-Za-z0-9][A-Za-z0-9.-]{2,}$ ]] || { echo "bundle_id syntax: $IN_BUNDLE_ID" >&2; exit 1; }
           [[ "$IN_MIN_IOS" = "27.0" ]] || { echo "this workflow targets iOS 27.0 only (got $IN_MIN_IOS)" >&2; exit 1; }
-          echo "OGMD_IOS_TAG=ogmd-ios-final-b${IN_BUILD_NUMBER}" >> "$GITHUB_ENV"
-          echo "inputs: source_ref=$IN_SOURCE_REF build=$IN_BUILD_NUMBER version=$IN_APP_VERSION bundle_id=$IN_BUNDLE_ID min_ios=$IN_MIN_IOS"
+          python3 ogmd/release_versioning.py env --release "$IN_RELEASE" | tee -a "$GITHUB_ENV"
+          echo "inputs: source_ref=$IN_SOURCE_REF release=$IN_RELEASE bundle_id=$IN_BUNDLE_ID min_ios=$IN_MIN_IOS"
 
       - name: Checkout pinned final source with submodules
         uses: actions/checkout@v4
@@ -123,7 +123,7 @@ jobs:
             echo "EVIDENCE=$EVIDENCE"
             echo "DEP_ROOT=$RUNNER_TEMP/ogmd-ios-deps"
             echo "OGMD_BUILD_DIR=$RUNNER_TEMP/ogmd-ios-build"
-            echo "OGMD_IPA_PATH=$EVIDENCE/OGMD-iOS-final-unsigned-b${{ inputs.build_number }}.ipa"
+            echo "OGMD_IPA_PATH=$EVIDENCE/$OGMD_IPA_NAME"
           } >> "$GITHUB_ENV"
           python3 ogmd/host_facts.py "$EVIDENCE" | tee "$EVIDENCE/host.stdout.txt"
           SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
@@ -163,24 +163,27 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.OGMD_INPUT_TOKEN }}
-          TARGET_BUILD_NUMBER: ${{ inputs.build_number }}
+          TARGET_RELEASE: ${{ inputs.release }}
         run: |
           set -euo pipefail
+          TARGET_BUILD_NUMBER="$OGMD_INTERNAL_BUILD"
           PREVIOUS_IOS_BUILD="$(python3 - <<'PY'
-          import json, os, re, subprocess
+          import json, os, subprocess, sys
+          sys.path.insert(0, "ogmd")
+          from release_versioning import parse_release, previous_build_from_tags
+          parse_release(os.environ["TARGET_RELEASE"])
           out = subprocess.check_output(
               ["gh", "release", "list", "-R", os.environ["OGMD_INPUT_REPO"],
                "--limit", "100", "--json", "tagName"], text=True)
           tags = [x["tagName"] for x in json.loads(out)]
-          nums = [int(m.group(1)) for t in tags for m in [re.match(r"ogmd-(?:ios-i1|ios-final)-b(\d+)(?:-a\d+)?$", t)] if m]
-          prev = max(nums) if nums else 0
+          prev = previous_build_from_tags(tags)
           print(prev)
           PY
           )"
           echo "PREVIOUS_IOS_BUILD=$PREVIOUS_IOS_BUILD" >> "$GITHUB_ENV"
-          echo "previous_ios_build=$PREVIOUS_IOS_BUILD"
+          echo "previous_ios_build=$PREVIOUS_IOS_BUILD target_build=$TARGET_BUILD_NUMBER ($TARGET_RELEASE)"
           if [ "$PREVIOUS_IOS_BUILD" -ge "$TARGET_BUILD_NUMBER" ]; then
-            echo "build_number $TARGET_BUILD_NUMBER must exceed previous $PREVIOUS_IOS_BUILD" >&2
+            echo "internal CFBundleVersion $TARGET_BUILD_NUMBER ($TARGET_RELEASE) must exceed previous $PREVIOUS_IOS_BUILD" >&2
             exit 1
           fi
           if gh release view "$OGMD_IOS_TAG" -R "$OGMD_INPUT_REPO" >/dev/null 2>&1; then
@@ -295,8 +298,6 @@ jobs:
       - name: Normalize Info.plist build identity (CFBundleVersion / CFBundleShortVersionString)
         shell: bash
         env:
-          IN_APP_VERSION: ${{ inputs.app_version }}
-          IN_BUILD_NUMBER: ${{ inputs.build_number }}
           IN_BUNDLE_ID: ${{ inputs.bundle_id }}
           IN_DISPLAY_NAME: "超級機器人大戰OG The Moon Dwellers"
         run: |
@@ -305,14 +306,16 @@ jobs:
           PLIST="$OGMD_BUILD_DIR/eboot.app/Info.plist"
           cp "$PLIST" "$EVIDENCE/Info.plist.cli-original"
           python3 ogmd/normalize_ios_plist.py "$PLIST" \
-            --version "$IN_APP_VERSION" --build "$IN_BUILD_NUMBER" --bundle-id "$IN_BUNDLE_ID" \
+            --version "$OGMD_RELEASE" --build "$OGMD_INTERNAL_BUILD" --bundle-id "$IN_BUNDLE_ID" \
             --display-name "$IN_DISPLAY_NAME" \
             --log "$EVIDENCE/plist-normalization.txt"
           plutil -lint "$PLIST"
           # the icon keys must survive the whole-dict rewrite
           python3 - "$PLIST" <<'PY'
-          import plistlib, sys
+          import os, plistlib, sys
           p = plistlib.load(open(sys.argv[1], "rb"))
+          assert p.get("CFBundleShortVersionString") == os.environ["OGMD_RELEASE"], p.get("CFBundleShortVersionString")
+          assert p.get("CFBundleVersion") == os.environ["OGMD_INTERNAL_BUILD"], p.get("CFBundleVersion")
           for k in ("CFBundleIcons", "CFBundleIcons~ipad"):
               assert isinstance(p.get(k), dict), "missing " + k
           assert len(p["CFBundleIcons"]["CFBundlePrimaryIcon"]["CFBundleIconFiles"]) == 13
@@ -355,8 +358,6 @@ jobs:
         shell: bash
         env:
           IN_BUNDLE_ID: ${{ inputs.bundle_id }}
-          IN_APP_VERSION: ${{ inputs.app_version }}
-          IN_BUILD_NUMBER: ${{ inputs.build_number }}
           IN_MIN_IOS: ${{ inputs.min_ios }}
         run: |
           set -euo pipefail
@@ -364,8 +365,8 @@ jobs:
           python3 ogmd/check_release_ipa.py "$OGMD_IPA_PATH" \
             --json "$EVIDENCE/ipa-gate.json" \
             --expect-bundle-id "$IN_BUNDLE_ID" \
-            --expect-version "$IN_APP_VERSION" \
-            --expect-build "$IN_BUILD_NUMBER" \
+            --expect-version "$OGMD_RELEASE" \
+            --expect-build "$OGMD_INTERNAL_BUILD" \
             --expect-min-os "$IN_MIN_IOS" \
             --previous-build-number "$PREVIOUS_IOS_BUILD" \
             --guest-image-bytes "$OGMD_GUEST_IMAGE_BYTES" \
@@ -402,8 +403,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.OGMD_INPUT_TOKEN }}
           IN_BUNDLE_ID: ${{ inputs.bundle_id }}
-          IN_APP_VERSION: ${{ inputs.app_version }}
-          IN_BUILD_NUMBER: ${{ inputs.build_number }}
+          IN_RELEASE: ${{ inputs.release }}
           IN_MIN_IOS: ${{ inputs.min_ios }}
           IN_SOURCE_REF: ${{ inputs.source_ref }}
         run: |
@@ -412,13 +412,14 @@ jobs:
           REPO="$OGMD_INPUT_REPO"
           TAG="$OGMD_IOS_TAG"
           IPA="$OGMD_IPA_PATH"
-          ZIP="$RUNNER_TEMP/ogmd-ios-final-evidence-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.zip"
+          IN_BUILD_NUMBER="$OGMD_INTERNAL_BUILD"
+          ZIP="$RUNNER_TEMP/${OGMD_EVIDENCE_PREFIX}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.zip"
           rm -f "$ZIP"
           ( cd "$EVIDENCE" && zip -q -r "$ZIP" . -x "$(basename "$IPA")" )
           shasum -a 256 "$ZIP" | tee "$RUNNER_TEMP/ios-evidence-zip.sha256"
           gh release create "$TAG" -R "$REPO" \
-            --title "OGMD iOS FINAL unsigned IPA b${IN_BUILD_NUMBER} (${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT})" \
-            --notes "Private: final playable unsigned iOS arm64 IPA + build evidence. Do not redistribute. Run ${GITHUB_RUN_ID} attempt ${GITHUB_RUN_ATTEMPT}; source ${IN_SOURCE_REF}." \
+            --title "OGMD iOS ${IN_RELEASE} unsigned IPA (${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT})" \
+            --notes "Private: playable unsigned iOS arm64 IPA + build evidence; public release ${IN_RELEASE}, internal CFBundleVersion ${IN_BUILD_NUMBER}. Do not redistribute. Run ${GITHUB_RUN_ID} attempt ${GITHUB_RUN_ATTEMPT}; source ${IN_SOURCE_REF}." \
             "$IPA" "$ZIP"
           for _ in $(seq 1 30); do
             if ! gh api "repos/$REPO/releases/tags/$TAG" > "$RUNNER_TEMP/private-release.json"; then
@@ -438,7 +439,7 @@ jobs:
             --release-json "$RUNNER_TEMP/private-release.json" \
             --run-json "$RUNNER_TEMP/run.json" --jobs-json "$RUNNER_TEMP/jobs.json" \
             --private-repo "$REPO" --public-repo "$GITHUB_REPOSITORY" --release-tag "$TAG" \
-            --bundle-id "$IN_BUNDLE_ID" --version "$IN_APP_VERSION" \
+            --bundle-id "$IN_BUNDLE_ID" --version "$IN_RELEASE" \
             --build "$IN_BUILD_NUMBER" --min-ios "$IN_MIN_IOS"
           gh release upload "$TAG" "$RUNNER_TEMP/submission-manifest.json" -R "$REPO" --clobber
           cp "$RUNNER_TEMP/submission-manifest.json" "$EVIDENCE/submission-manifest.json"
@@ -447,8 +448,9 @@ jobs:
             > "$RUNNER_TEMP/final-release-view.json"
           cat "$RUNNER_TEMP/final-release-view.json"
           {
-            echo "## OGMD iOS FINAL (unsigned)"
+            echo "## OGMD iOS ${IN_RELEASE} (unsigned)"
             echo "- run: ${GITHUB_RUN_ID} attempt ${GITHUB_RUN_ATTEMPT}"
+            echo "- internal CFBundleVersion: ${IN_BUILD_NUMBER}"
             echo "- private release: https://github.com/$REPO/releases/tag/$TAG"
             echo "- IPA: $(basename "$IPA") $(stat -f%z "$IPA") bytes sha256 $(shasum -a 256 "$IPA" | cut -d' ' -f1)"
             echo "- evidence zip: $(basename "$ZIP") $(stat -f%z "$ZIP") bytes"
