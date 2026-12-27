@@ -1,9 +1,11 @@
 name: ogmd-ios-i1
 
-# Playable iOS release build r014 (source 2a61f63 = 965090e + W3217 static deployment
-# floor 26.0; 965090e = 1f6a8b3 + W3213 wall-clock speed-aware runtime limit; 1f6a8b3 =
-# 12222bb + W3211 state-diff root-only; 12222bb = 1ab8e17 + W3209 state-diff independent
-# of the input manager; retains r013 W3203 runtime limit, W3201 state-diff v2 and W3194).
+# Playable iOS release build r015 (source be44ebd = 9e7cd57 + W3239 static deployment
+# floor 17.0; 9e7cd57 = 6ea1cec + W3238 H2 test tile + R32F depth copy stamp; 6ea1cec =
+# 5c851d5 + W3232 stale color alias supersede; 5c851d5 = a778744 + W3228 default-on
+# first-hit VFX alias witnesses; a778744 = 52351a7 + W3227 default-off engine-state map
+# direct touch; 52351a7 = 2a61f63 + W3218 iOS 18 deployment target compatibility;
+# retains r014 W3217 26.0 floor and older runtime features).
 # Compiles the pinned commit for -target ios on an xcode-27 runner, links the flat eboot.app,
 # gates and packages an UNSIGNED IPA (Payload/ only), publishes IPA + evidence ONLY to the
 # private release mizukico/ogmd-ios-build. No actions/upload-artifact, no public release.
@@ -22,9 +24,9 @@ name: ogmd-ios-i1
 # INT32_MAX and above all legacy date builds (last 2026122702); it is derived by
 # ogmd/release_versioning.py, never typed as a date-like release name.
 #
-# Expected final numbers (2a61f63): Emitted 706 source files (250 assembly, 456 C) =
-# 428 .c + 250 .s + 9 .m + 13 .mm + 6 .cpp; 706 compile + 1 LINK = 707 ninja steps.
-# platform/ios compile edges = 22 (7 .m; incl. ps4_ios_gamedata_unpack.c + touch + ogmd_present_limit.c + ogmd_back_tab.c + ogmd_touch_state_diff.c); 12 excluded .m.
+# Expected final numbers (be44ebd): Emitted 707 source files (250 assembly, 457 C) =
+# 429 .c + 250 .s + 9 .m + 13 .mm + 6 .cpp; 707 compile + 1 LINK = 708 ninja steps.
+# platform/ios compile edges = 23 (7 .m; incl. ps4_ios_gamedata_unpack.c + touch + ogmd_present_limit.c + ogmd_back_tab.c + ogmd_touch_state_diff.c + ogmd_map_grid.c); 12 excluded .m.
 # Flat bundle = exactly 18 root files: eboot, Info.plist, guest_image.bin, 13 loose
 # AppIcon-*.png, mecha_edge_anchor.png, mecha_radar_arc.png.
 
@@ -32,9 +34,9 @@ on:
   workflow_dispatch:
     inputs:
       source_ref:
-        description: "Final integration commit in mizukico/srwog-md-android (40-hex; 2a61f63)"
+        description: "Final integration commit in mizukico/srwog-md-android (40-hex; be44ebd)"
         required: true
-        default: "2a61f63cf1d64583d3b2db40e4ac508144fdcbdd"
+        default: "be44ebd471b9fd0e5716dc591432b14cc2021011"
         type: string
       input_tag:
         description: "Private input release tag in mizukico/ogmd-ios-build"
@@ -44,7 +46,7 @@ on:
       release:
         description: "Public release label r010..r999 (tag ogmd-ios-rNNN; IPA OGMD-iOS-rNNN.ipa; internal CFBundleVersion 2100000000+NNN)"
         required: true
-        default: "r014"
+        default: "r015"
         type: string
       bundle_id:
         description: "CFBundleIdentifier (passed to the CLI as PS4RECOMP_IOS_BUNDLE_ID)"
@@ -52,9 +54,9 @@ on:
         default: "org.ps4recomp.CUSA04712"
         type: string
       min_ios:
-        description: "MinimumOSVersion / deployment target (must be 26.0)"
+        description: "MinimumOSVersion / deployment target (must be 17.0)"
         required: true
-        default: "26.0"
+        default: "17.0"
         type: string
 
 permissions:
@@ -94,7 +96,7 @@ jobs:
           [[ "$IN_SOURCE_REF" =~ ^[0-9a-f]{40}$ ]] || { echo "source_ref must be a 40-hex commit: $IN_SOURCE_REF" >&2; exit 1; }
           [[ "$IN_RELEASE" =~ ^r(0[1-9][0-9]|[1-9][0-9]{2})$ ]] || { echo "release must be r010..r999 (rNNN): $IN_RELEASE" >&2; exit 1; }
           [[ "$IN_BUNDLE_ID" =~ ^[A-Za-z0-9][A-Za-z0-9.-]{2,}$ ]] || { echo "bundle_id syntax: $IN_BUNDLE_ID" >&2; exit 1; }
-          [[ "$IN_MIN_IOS" = "26.0" ]] || { echo "this workflow targets iOS 26.0 only (got $IN_MIN_IOS)" >&2; exit 1; }
+          [[ "$IN_MIN_IOS" = "17.0" ]] || { echo "this workflow targets iOS 17.0 only (got $IN_MIN_IOS)" >&2; exit 1; }
           python3 ogmd/release_versioning.py env --release "$IN_RELEASE" | tee -a "$GITHUB_ENV"
           echo "inputs: source_ref=$IN_SOURCE_REF release=$IN_RELEASE bundle_id=$IN_BUNDLE_ID min_ios=$IN_MIN_IOS"
 
@@ -270,7 +272,7 @@ jobs:
           shasum -a 256 bin/ps4-recomp | tee "$EVIDENCE/ps4-recomp.sha256"
           file bin/ps4-recomp | tee -a "$EVIDENCE/ps4-recomp.sha256"
 
-      - name: Generate, compile and link -target ios (expect 706 units -> eboot.app)
+      - name: Generate, compile and link -target ios (expect 707 units -> eboot.app)
         shell: bash
         env:
           IN_MIN_IOS: ${{ inputs.min_ios }}
@@ -293,11 +295,11 @@ jobs:
           cp "$OGMD_BUILD_DIR/main.c" "$EVIDENCE/generated-main.c"
           cp "$OGMD_BUILD_DIR/hle_report.txt" "$EVIDENCE/hle_report.txt"
           python3 "$GITHUB_WORKSPACE/ogmd/summarize_ios_build.py" "$EVIDENCE/build.log" "$EVIDENCE/ios-build-summary.json" \
-            --expect-emitted 706 --expect-asm 250 --expect-c 456 --expect-compile-total 707 \
+            --expect-emitted 707 --expect-asm 250 --expect-c 457 --expect-compile-total 708 \
             | tee "$EVIDENCE/ios-build-summary.txt"
           python3 "$GITHUB_WORKSPACE/ogmd/check_ios_build_plan.py" --build-ninja "$EVIDENCE/build.ninja" \
             --main-c "$EVIDENCE/generated-main.c" --json "$EVIDENCE/ios-build-plan.json" \
-            --expect-total 706 --expect-c 428 --expect-m 9 --expect-ios-platform-m 7 --expect-ios-platform-edges 22 \
+            --expect-total 707 --expect-c 429 --expect-m 9 --expect-ios-platform-m 7 --expect-ios-platform-edges 23 \
             --expect-triple "arm64-apple-ios${IN_MIN_IOS}" \
             | tee "$EVIDENCE/ios-build-plan.txt"
 

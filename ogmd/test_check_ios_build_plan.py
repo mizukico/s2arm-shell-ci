@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""W3217: the iOS build-plan gate defaults to the 26.0 deployment target."""
+"""W3239: the iOS build-plan gate defaults to the 17.0 deployment target."""
 
 from __future__ import annotations
 
@@ -47,17 +47,17 @@ def run_gate(tmp: str, target: str, extra: list[str] | None = None) -> int:
 
 
 class BuildPlanFloorTests(unittest.TestCase):
-    def test_default_accepts_ios_26(self):
+    def test_default_accepts_ios_17(self):
         with tempfile.TemporaryDirectory() as td:
-            self.assertEqual(run_gate(td, "arm64-apple-ios26.0"), 0)
+            self.assertEqual(run_gate(td, "arm64-apple-ios17.0"), 0)
 
-    def test_default_rejects_ios_27_triple(self):
+    def test_default_rejects_ios_26_triple(self):
         with tempfile.TemporaryDirectory() as td:
-            self.assertEqual(run_gate(td, "arm64-apple-ios27.0"), 1)
+            self.assertEqual(run_gate(td, "arm64-apple-ios26.0"), 1)
 
     def test_explicit_expected_triple_can_be_checked(self):
         with tempfile.TemporaryDirectory() as td:
-            self.assertEqual(run_gate(td, "arm64-apple-ios27.0", ["--expect-triple", "arm64-apple-ios27.0"]), 0)
+            self.assertEqual(run_gate(td, "arm64-apple-ios26.0", ["--expect-triple", "arm64-apple-ios26.0"]), 0)
 
 
 if __name__ == "__main__":

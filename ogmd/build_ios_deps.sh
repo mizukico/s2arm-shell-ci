@@ -2,7 +2,7 @@
 # Build the iPhoneOS arm64 static third-party dependencies that the -target ios build links.
 #
 # usage: build_ios_deps.sh <src-checkout> <work-dir> <prefix> [manifest-out]
-# OGMD_IOS_MIN_VERSION (default 26.0; the workflow passes inputs.min_ios) sets the
+# OGMD_IOS_MIN_VERSION (default 17.0; the workflow passes inputs.min_ios) sets the
 # arm64-apple-iosX.Y triple and the CMake deployment target for every static dependency.
 #
 # In-tree submodules (built for iPhoneOS arm64, placed where pkg/cli finds them):
@@ -40,8 +40,8 @@ step() { printf '\n== %s\n' "$*"; }
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 duration_since() { echo "$(( $(date +%s) - $1 ))s"; }
 
-IOS_MIN_VERSION="${OGMD_IOS_MIN_VERSION:-26.0}"
-[ "$IOS_MIN_VERSION" = "26.0" ] || die "unsupported iOS deployment target: $IOS_MIN_VERSION (expected 26.0)"
+IOS_MIN_VERSION="${OGMD_IOS_MIN_VERSION:-17.0}"
+[ "$IOS_MIN_VERSION" = "17.0" ] || die "unsupported iOS deployment target: $IOS_MIN_VERSION (expected 17.0)"
 export OGMD_IOS_MIN_VERSION="$IOS_MIN_VERSION"
 IOS_TRIPLE="arm64-apple-ios$IOS_MIN_VERSION"
 export IPHONEOS_SDKROOT="${IPHONEOS_SDKROOT:-$(xcrun --sdk iphoneos --show-sdk-path)}"

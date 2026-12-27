@@ -44,8 +44,8 @@ def build_macho(platform=2, minos=(26, 0, 0), sdk=(27, 1, 0), cpu=mod.CPU_TYPE_A
 
 
 class ParseMachoTests(unittest.TestCase):
-    def test_gate_default_min_os_is_26(self):
-        self.assertEqual(mod.DEFAULT_EXPECTED_MIN_OS, "26.0")
+    def test_gate_default_min_os_is_17(self):
+        self.assertEqual(mod.DEFAULT_EXPECTED_MIN_OS, "17.0")
 
     def test_good_ios_arm64_executable(self):
         m = mod.parse_macho(build_macho())

@@ -50,7 +50,7 @@ def main() -> int:
     ap.add_argument("--expect-cpp", type=int, default=6)
     ap.add_argument("--expect-ios-platform-m", type=int, default=7)
     ap.add_argument("--expect-ios-platform-edges", type=int, default=19)
-    ap.add_argument("--expect-triple", default="arm64-apple-ios26.0")
+    ap.add_argument("--expect-triple", default="arm64-apple-ios17.0")
     args = ap.parse_args()
 
     rules = {"compile_c": [], "compile_s": [], "compile_m": [], "compile_mm": [], "compile_cpp": [], "link_bin": []}

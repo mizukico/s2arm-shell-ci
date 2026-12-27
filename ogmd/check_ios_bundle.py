@@ -4,7 +4,7 @@
 Pure-Python Mach-O parsing (no otool needed for the assertions); the workflow still captures
 otool -L / lipo / file / plutil text as human-readable evidence.
 
-usage: check_ios_bundle.py --app <X.app> --json <out.json> [--expected-min-os 26.0]
+usage: check_ios_bundle.py --app <X.app> --json <out.json> [--expected-min-os 17.0]
                            [--expect-executable eboot] [--expect-guest-image-bytes N]
                            [--expect-guest-image-sha256 HEX] [--require-exact-files]
 """
@@ -55,7 +55,7 @@ ICON_NAMES = tuple(f"AppIcon-{s}.png" for s in ICON_SIZES)
 SPRITE_NAMES = ("mecha_edge_anchor.png", "mecha_radar_arc.png")
 FINAL_EXTRA_FILES = ICON_NAMES + SPRITE_NAMES
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
-DEFAULT_EXPECTED_MIN_OS = "26.0"
+DEFAULT_EXPECTED_MIN_OS = "17.0"
 
 
 def decode_version(v: int) -> str:
