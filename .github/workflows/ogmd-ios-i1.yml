@@ -1,8 +1,9 @@
 name: ogmd-ios-i1
 
-# Playable iOS release build r019 (source 2000243 = 318c09f + W3284 default-on normalized map
-# direct touch and landed auto-Circle confirm; 318c09f = 081bae9 + W3272 real map camera VP chain
-# and snapshot timing; 081bae9 = 1987309 + W3266 alternate map projection diagnostics;
+# Playable iOS release build r020 (source 06c21c0 = 2000243 + merge Android 1.9 (c9866aa;
+# shared lifter 05c73b5 natural-alignment TSO access fix); 2000243 = 318c09f + W3284 default-on
+# normalized map direct touch and landed auto-Circle confirm; 318c09f = 081bae9 + W3272 real
+# map camera VP chain and snapshot timing; 081bae9 = 1987309 + W3266 alternate map projection diagnostics;
 # 1987309 = 4714aa2 + W3260 ground-height cells/safe-zone; 4714aa2 = 1d4094b + W3256 map-state
 # read-only reads through the write-only direct_mem Global Heap; 1d4094b = 488db87 + W3251 map-state
 # diagnostics, refined miss reasons, engine readiness and colour fallback when map-direct
@@ -31,7 +32,7 @@ name: ogmd-ios-i1
 # INT32_MAX and above all legacy date builds (last 2026122702); it is derived by
 # ogmd/release_versioning.py, never typed as a date-like release name.
 #
-# Expected final numbers (2000243): Emitted 707 source files (250 assembly, 457 C) =
+# Expected final numbers (06c21c0): Emitted 707 source files (250 assembly, 457 C) =
 # 429 .c + 250 .s + 9 .m + 13 .mm + 6 .cpp; 707 compile + 1 LINK = 708 ninja steps.
 # platform/ios compile edges = 23 (7 .m; incl. ps4_ios_gamedata_unpack.c + touch + ogmd_present_limit.c + ogmd_back_tab.c + ogmd_touch_state_diff.c + ogmd_map_grid.c); 12 excluded .m.
 # Flat bundle = exactly 18 root files: eboot, Info.plist, guest_image.bin, 13 loose
@@ -41,9 +42,9 @@ on:
   workflow_dispatch:
     inputs:
       source_ref:
-        description: "Final integration commit in mizukico/srwog-md-android (40-hex; 2000243)"
+        description: "Final integration commit in mizukico/srwog-md-android (40-hex; 06c21c0)"
         required: true
-        default: "2000243cc30577065d3b38b931e471858f22d2d7"
+        default: "06c21c0ec2f39354685fbe3deb99f68ca674e70c"
         type: string
       input_tag:
         description: "Private input release tag in mizukico/ogmd-ios-build"
@@ -53,7 +54,7 @@ on:
       release:
         description: "Public release label r010..r999 (tag ogmd-ios-rNNN; IPA OGMD-iOS-rNNN.ipa; internal CFBundleVersion 2100000000+NNN)"
         required: true
-        default: "r019"
+        default: "r020"
         type: string
       bundle_id:
         description: "CFBundleIdentifier (passed to the CLI as PS4RECOMP_IOS_BUNDLE_ID)"
