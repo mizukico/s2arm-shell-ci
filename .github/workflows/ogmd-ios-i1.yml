@@ -1,7 +1,9 @@
 name: ogmd-ios-i1
 
-# Playable iOS release build r017 (source 4714aa2 = 1d4094b + W3256 map-state read-only reads
-# through the write-only direct_mem Global Heap; 1d4094b = 488db87 + W3251 map-state
+# Playable iOS release build r018 (source 318c09f = 081bae9 + W3272 real map camera VP chain
+# and snapshot timing; 081bae9 = 1987309 + W3266 alternate map projection diagnostics;
+# 1987309 = 4714aa2 + W3260 ground-height cells/safe-zone; 4714aa2 = 1d4094b + W3256 map-state
+# read-only reads through the write-only direct_mem Global Heap; 1d4094b = 488db87 + W3251 map-state
 # diagnostics, refined miss reasons, engine readiness and colour fallback when map-direct
 # is unavailable; 488db87 = be44ebd + W3244 prioritized engine-state direct touch + W3245
 # probe-card tap drop; be44ebd = 9e7cd57 + W3239 static deployment
@@ -28,7 +30,7 @@ name: ogmd-ios-i1
 # INT32_MAX and above all legacy date builds (last 2026122702); it is derived by
 # ogmd/release_versioning.py, never typed as a date-like release name.
 #
-# Expected final numbers (4714aa2): Emitted 707 source files (250 assembly, 457 C) =
+# Expected final numbers (318c09f): Emitted 707 source files (250 assembly, 457 C) =
 # 429 .c + 250 .s + 9 .m + 13 .mm + 6 .cpp; 707 compile + 1 LINK = 708 ninja steps.
 # platform/ios compile edges = 23 (7 .m; incl. ps4_ios_gamedata_unpack.c + touch + ogmd_present_limit.c + ogmd_back_tab.c + ogmd_touch_state_diff.c + ogmd_map_grid.c); 12 excluded .m.
 # Flat bundle = exactly 18 root files: eboot, Info.plist, guest_image.bin, 13 loose
@@ -38,9 +40,9 @@ on:
   workflow_dispatch:
     inputs:
       source_ref:
-        description: "Final integration commit in mizukico/srwog-md-android (40-hex; 4714aa2)"
+        description: "Final integration commit in mizukico/srwog-md-android (40-hex; 318c09f)"
         required: true
-        default: "4714aa22a908d1f02022953444222e0a71532b58"
+        default: "318c09f0c2787183dc13b35d2fcee211047ab876"
         type: string
       input_tag:
         description: "Private input release tag in mizukico/ogmd-ios-build"
@@ -50,7 +52,7 @@ on:
       release:
         description: "Public release label r010..r999 (tag ogmd-ios-rNNN; IPA OGMD-iOS-rNNN.ipa; internal CFBundleVersion 2100000000+NNN)"
         required: true
-        default: "r017"
+        default: "r018"
         type: string
       bundle_id:
         description: "CFBundleIdentifier (passed to the CLI as PS4RECOMP_IOS_BUNDLE_ID)"
