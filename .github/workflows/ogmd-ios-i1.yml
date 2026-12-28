@@ -1,9 +1,11 @@
 name: ogmd-ios-i1
 
-# Playable iOS release build r020 (source 06c21c0 = 2000243 + merge Android 1.9 (c9866aa;
-# shared lifter 05c73b5 natural-alignment TSO access fix); 2000243 = 318c09f + W3284 default-on
-# normalized map direct touch and landed auto-Circle confirm; 318c09f = 081bae9 + W3272 real
-# map camera VP chain and snapshot timing; 081bae9 = 1987309 + W3266 alternate map projection diagnostics;
+# Playable iOS release build r021 (source 09b92c7 = 654ac1f + W3310 funds UI serialization and
+# restore-scope blocker fix; 654ac1f = merge of 2217469 W3301 editable virtual pad, offline manual
+# and touch audit + f8a1eb2 W3300 save-funds modifier onto r020 06c21c0; r020 =
+# 2000243 + merge Android 1.9 (c9866aa; shared lifter 05c73b5 natural-alignment TSO access fix);
+# 2000243 = 318c09f + W3284 default-on normalized map direct touch and landed auto-Circle confirm;
+# 318c09f = 081bae9 + W3272 real map camera VP chain and snapshot timing; 081bae9 = 1987309 + W3266 alternate map projection diagnostics;
 # 1987309 = 4714aa2 + W3260 ground-height cells/safe-zone; 4714aa2 = 1d4094b + W3256 map-state
 # read-only reads through the write-only direct_mem Global Heap; 1d4094b = 488db87 + W3251 map-state
 # diagnostics, refined miss reasons, engine readiness and colour fallback when map-direct
@@ -32,9 +34,9 @@ name: ogmd-ios-i1
 # INT32_MAX and above all legacy date builds (last 2026122702); it is derived by
 # ogmd/release_versioning.py, never typed as a date-like release name.
 #
-# Expected final numbers (06c21c0): Emitted 707 source files (250 assembly, 457 C) =
-# 429 .c + 250 .s + 9 .m + 13 .mm + 6 .cpp; 707 compile + 1 LINK = 708 ninja steps.
-# platform/ios compile edges = 23 (7 .m; incl. ps4_ios_gamedata_unpack.c + touch + ogmd_present_limit.c + ogmd_back_tab.c + ogmd_touch_state_diff.c + ogmd_map_grid.c); 12 excluded .m.
+# Expected final numbers (09b92c7): Emitted 711 source files (250 assembly, 461 C) =
+# 431 .c + 250 .s + 11 .m + 13 .mm + 6 .cpp; 711 compile + 1 LINK = 712 ninja steps.
+# platform/ios compile edges = 27 (9 .m; incl. OGMDFundsUI.m + OGMDTouchManualView.m + ps4_ios_gamedata_unpack.c + touch + ogmd_manual.c + ogmd_save_funds.c); 12 excluded .m.
 # Flat bundle = exactly 18 root files: eboot, Info.plist, guest_image.bin, 13 loose
 # AppIcon-*.png, mecha_edge_anchor.png, mecha_radar_arc.png.
 
@@ -42,9 +44,9 @@ on:
   workflow_dispatch:
     inputs:
       source_ref:
-        description: "Final integration commit in mizukico/srwog-md-android (40-hex; 06c21c0)"
+        description: "Final integration commit in mizukico/srwog-md-android (40-hex; 09b92c7)"
         required: true
-        default: "06c21c0ec2f39354685fbe3deb99f68ca674e70c"
+        default: "09b92c7281f57ea26768d38fb15fc11a9c6a94f4"
         type: string
       input_tag:
         description: "Private input release tag in mizukico/ogmd-ios-build"
@@ -54,7 +56,7 @@ on:
       release:
         description: "Public release label r010..r999 (tag ogmd-ios-rNNN; IPA OGMD-iOS-rNNN.ipa; internal CFBundleVersion 2100000000+NNN)"
         required: true
-        default: "r020"
+        default: "r021"
         type: string
       bundle_id:
         description: "CFBundleIdentifier (passed to the CLI as PS4RECOMP_IOS_BUNDLE_ID)"
@@ -280,7 +282,7 @@ jobs:
           shasum -a 256 bin/ps4-recomp | tee "$EVIDENCE/ps4-recomp.sha256"
           file bin/ps4-recomp | tee -a "$EVIDENCE/ps4-recomp.sha256"
 
-      - name: Generate, compile and link -target ios (expect 707 units -> eboot.app)
+      - name: Generate, compile and link -target ios (expect 711 units -> eboot.app)
         shell: bash
         env:
           IN_MIN_IOS: ${{ inputs.min_ios }}
@@ -303,11 +305,11 @@ jobs:
           cp "$OGMD_BUILD_DIR/main.c" "$EVIDENCE/generated-main.c"
           cp "$OGMD_BUILD_DIR/hle_report.txt" "$EVIDENCE/hle_report.txt"
           python3 "$GITHUB_WORKSPACE/ogmd/summarize_ios_build.py" "$EVIDENCE/build.log" "$EVIDENCE/ios-build-summary.json" \
-            --expect-emitted 707 --expect-asm 250 --expect-c 457 --expect-compile-total 708 \
+            --expect-emitted 711 --expect-asm 250 --expect-c 461 --expect-compile-total 712 \
             | tee "$EVIDENCE/ios-build-summary.txt"
           python3 "$GITHUB_WORKSPACE/ogmd/check_ios_build_plan.py" --build-ninja "$EVIDENCE/build.ninja" \
             --main-c "$EVIDENCE/generated-main.c" --json "$EVIDENCE/ios-build-plan.json" \
-            --expect-total 707 --expect-c 429 --expect-m 9 --expect-ios-platform-m 7 --expect-ios-platform-edges 23 \
+            --expect-total 711 --expect-c 431 --expect-m 11 --expect-ios-platform-m 9 --expect-ios-platform-edges 27 \
             --expect-triple "arm64-apple-ios${IN_MIN_IOS}" \
             | tee "$EVIDENCE/ios-build-plan.txt"
 
