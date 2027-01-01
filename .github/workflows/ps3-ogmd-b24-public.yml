@@ -1,0 +1,567 @@
+name: ps3-ogmd-b24-public
+
+# PUBLIC carrier workflow for the PS3 OGMD iOS build. This repo only holds this
+# CI file: at run time actions/checkout reads the pinned private source from
+# mizukico/ogmd-ios-build with the existing read token in the Actions secret
+# OGMD_INPUT_TOKEN (never printed). No private source, inputs, game data, IPA or
+# generated artifacts are committed to or uploaded from this public repo. IPA +
+# proof go only to a private release in mizukico/ogmd-ios-build.
+#
+# Trigger: push to this trusted branch, or workflow_dispatch on it. No PR
+# triggers, so an untrusted fork cannot reach the secret.
+on:
+  push:
+    branches:
+      - ps3-ogmd-b24-public
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ps3-ios-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PS3RECOMP_SHA: 12cba1abde54b07a7415eb254620b341b3b24d46
+  PS3_PRIVATE_REPO: mizukico/ogmd-ios-build
+  PS3_PRIVATE_SHA: 80e09db3503248d23abb5d06510dd8fa1c67df08
+
+jobs:
+  ios-ipa:
+    runs-on: xcode-27
+    timeout-minutes: 180
+    steps:
+      - name: Checkout pinned private PS3 source with read token
+        uses: actions/checkout@v4
+        with:
+          repository: mizukico/ogmd-ios-build
+          ref: 80e09db3503248d23abb5d06510dd8fa1c67df08
+          token: ${{ secrets.OGMD_INPUT_TOKEN }}
+          persist-credentials: false
+
+      - name: Verify exact private source commit and required files
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "80e09db3503248d23abb5d06510dd8fa1c67df08"
+          test -f ps3/patches/zzzz-w3287-rsx-diag.patch
+          test -f ps3/app/ogmd_ios/CMakeLists.txt
+          test -f ps3/inputs/ppu_lift.tar.gz
+          echo "private_source_commit=$(git rev-parse HEAD)"
+          echo "private_source_files=$(find ps3 -type f | wc -l | tr -d ' ')"
+
+      - name: Host and toolchain facts
+        shell: bash
+        run: |
+          set -euo pipefail
+          sw_vers
+          uname -m
+          xcode-select -p
+          xcodebuild -version
+          echo "iphoneos_sdk=$(xcrun --sdk iphoneos --show-sdk-version)"
+          echo "cmake=$(cmake --version | head -1)"
+          echo "ninja=$(ninja --version 2>/dev/null || echo absent)"
+          echo "python3=$(python3 --version 2>&1)"
+
+      - name: Precheck staged inputs and iOS toolkit patch (dry-run if absent)
+        id: precheck
+        shell: bash
+        run: |
+          set -euo pipefail
+          missing=0
+          for f in \
+            ps3/app/ogmd_ios/CMakeLists.txt \
+            ps3/app/ogmd_ios/ios/app/ps3ios_shell.m \
+            ps3/app/ogmd_ios/ios/app/ps3ios_touch.m \
+            ps3/app/ogmd_ios/ios/sdl2shim/SDL2/SDL.h \
+            ps3/app/ogmd_ios/ios/tools/make_ipa.sh \
+            ps3/inputs/ppu_lift.tar.gz \
+            ps3/inputs/ios_deps_prefix.tar.gz \
+            ps3/inputs/ICON0.PNG \
+            ps3/inputs/spu_lifted/spu_workloads.c; do
+            if [ ! -e "$f" ]; then echo "MISSING $f"; missing=1; fi
+          done
+          # macOS bash 3.2 + set -u: avoid empty-array expansion; count with a glob loop.
+          patch_count=0
+          for p in ps3/patches/*.patch; do
+            if [ -e "$p" ]; then
+              patch_count=$((patch_count + 1))
+              echo "  patch: $p ($(wc -c < "$p") bytes)"
+            fi
+          done
+          echo "patches_found=$patch_count"
+          echo "ppu_tar_sha256=$(shasum -a 256 ps3/inputs/ppu_lift.tar.gz | awk '{print $1}')"
+          echo "deps_tar_sha256=$(shasum -a 256 ps3/inputs/ios_deps_prefix.tar.gz | awk '{print $1}')"
+          echo "icon_sha256=$(shasum -a 256 ps3/inputs/ICON0.PNG | awk '{print $1}') icon_bytes=$(wc -c < ps3/inputs/ICON0.PNG | tr -d ' ')"
+          if [ "$missing" -ne 0 ]; then
+            echo "missing_base_inputs=1" >> "$GITHUB_OUTPUT"
+            echo "build_ready=false" >> "$GITHUB_OUTPUT"
+            echo "DRY_CHECK_ONLY: missing base inputs; no build"
+            exit 0
+          fi
+          echo "missing_base_inputs=0" >> "$GITHUB_OUTPUT"
+          if [ "$patch_count" -eq 0 ]; then
+            echo "build_ready=false" >> "$GITHUB_OUTPUT"
+            echo "DRY_CHECK_ONLY: no ps3/patches/*.patch yet; skipping build. This is NOT a build result."
+          else
+            echo "build_ready=true" >> "$GITHUB_OUTPUT"
+            echo "BUILD_READY: patch present; will build"
+          fi
+
+      - name: Fetch ps3recomp v0.21.0 and apply iOS toolkit patch(es)
+        if: steps.precheck.outputs.build_ready == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          SRC="$RUNNER_TEMP/ps3recomp-ios"
+          rm -rf "$SRC"
+          mkdir -p "$SRC"
+          curl -fsSL --retry 3 \
+            "https://github.com/sp00nznet/ps3recomp/archive/${PS3RECOMP_SHA}.tar.gz" \
+            -o "$RUNNER_TEMP/ps3recomp-v021.tar.gz"
+          echo "ps3recomp_tarball_sha256=$(shasum -a 256 "$RUNNER_TEMP/ps3recomp-v021.tar.gz" | awk '{print $1}')"
+          tar -xzf "$RUNNER_TEMP/ps3recomp-v021.tar.gz" --strip-components=1 -C "$SRC"
+          git -C "$SRC" init -q
+          git -C "$SRC" add -A
+          git -C "$SRC" -c user.name=ci -c user.email=ci@local commit -q -m "ps3recomp v0.21.0 base"
+          shopt -s nullglob
+          for p in "$GITHUB_WORKSPACE"/ps3/patches/*.patch; do
+            echo "=== applying $p ==="
+            git -C "$SRC" apply --check "$p"
+            git -C "$SRC" apply --whitespace=nowarn "$p"
+            echo "--- stat ---"
+            git -C "$SRC" apply --stat "$p" | tail -5
+          done
+          echo "=== patched tree state ==="
+          git -C "$SRC" add -A
+          git -C "$SRC" diff --cached --stat | tail -40
+
+      - name: Extract iOS deps prefix + PPU/SPU lift inputs
+        if: steps.precheck.outputs.build_ready == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Extract at the same absolute path the prefix was built with:
+          # spirv-cross's installed .pc carries that prefix in includedir.
+          PREFIX="$RUNNER_TEMP/ps3-ios-deps/prefix"
+          rm -rf "$RUNNER_TEMP/ps3-ios-deps"
+          mkdir -p "$PREFIX"
+          tar -xzf ps3/inputs/ios_deps_prefix.tar.gz -C "$PREFIX"
+          ls -l "$PREFIX/lib/libSDL3.a" "$PREFIX/lib/libglslang.a" "$PREFIX/lib/libspirv-cross-c.a"
+          PPU="$RUNNER_TEMP/ogmd-ppu"
+          rm -rf "$PPU"
+          mkdir -p "$PPU"
+          tar -xzf ps3/inputs/ppu_lift.tar.gz -C "$PPU"
+          test -f "$PPU/recompiled/ppu_recomp.h"
+          echo "ppu_cpp_count=$(find "$PPU/recompiled" -maxdepth 1 -name '*.cpp' | wc -l | tr -d ' ')"
+          SPU="$RUNNER_TEMP/ogmd-spu"
+          rm -rf "$SPU"
+          cp -R ps3/inputs/spu_lifted "$SPU"
+          test -f "$SPU/spu_workloads.c"
+          echo "spu_image_count=$(find "$SPU" -maxdepth 2 -name spu_recomp.c | wc -l | tr -d ' ')"
+
+      - name: Configure and build real OGMD iOS app (arm64, min iOS 17.0)
+        if: steps.precheck.outputs.build_ready == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
+          PREFIX="$RUNNER_TEMP/ps3-ios-deps/prefix"
+          SRC="$RUNNER_TEMP/ps3recomp-ios"
+          APP_SRC="$GITHUB_WORKSPACE/ps3/app/ogmd_ios"
+          BUILD="$RUNNER_TEMP/build-ios"
+          rm -rf "$BUILD"
+          export PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig"
+          export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig"
+          cmake -S "$APP_SRC" -B "$BUILD" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_FLAGS_RELEASE="-O2 -DNDEBUG" \
+            -DCMAKE_CXX_FLAGS_RELEASE="-O2 -DNDEBUG" \
+            -DCMAKE_SYSTEM_NAME=iOS \
+            -DCMAKE_OSX_SYSROOT="$SDK" \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=17.0 \
+            -DCMAKE_PREFIX_PATH="$PREFIX" \
+            -DCMAKE_FIND_ROOT_PATH="$PREFIX" \
+            -DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=BOTH \
+            -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=BOTH \
+            -DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=BOTH \
+            -DPS3RECOMP_DIR="$SRC" \
+            -DRECOMP_DIR="$RUNNER_TEMP/ogmd-ppu/recompiled" \
+            -DSPU_DIR="$RUNNER_TEMP/ogmd-spu" \
+            -DPORT_ENABLE_SPU=ON \
+            -DPS3RECOMP_IOS_SDL2_SHIM="$APP_SRC/ios/sdl2shim" \
+            -DPS3IOS_DIR="$APP_SRC/ios" \
+            -DPS3RECOMP_FIBER_BACKEND=aarch64 \
+            -DPS3IOS_BUNDLE_ID=com.mizukico.ogmdps3 \
+            -DPS3IOS_BUNDLE_NAME="OGMD PS3" \
+            -DPS3IOS_VERSION=0.1.0 \
+            -DPS3IOS_BUILD=24 \
+            2>&1 | tee "$RUNNER_TEMP/cmake-configure.log"
+          cmake --build "$BUILD" --target MyGameRecomp --parallel 3 \
+            2>&1 | tee "$RUNNER_TEMP/cmake-build.log"
+
+      - name: Prove generated HLE NID table is used (read-only)
+        if: steps.precheck.outputs.build_ready == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          BUILD="$RUNNER_TEMP/build-ios"
+          CFGLOG="$RUNNER_TEMP/cmake-configure.log"
+          BUILDOUT="$RUNNER_TEMP/cmake-build.log"
+          TBL="$BUILD/ppu_hle_nids.cpp"
+          EXE="$BUILD/MyGameRecomp.app/MyGameRecomp"
+          PROOF="$RUNNER_TEMP/hle_nids_proof.txt"
+          : > "$PROOF"
+          test -s "$TBL"
+          test -s "$EXE"
+          echo "=== HLE NID table proof (b24) ===" | tee -a "$PROOF"
+          grep -F 'HLE NID table:' "$CFGLOG" | tee -a "$PROOF"
+          grep -F 'HLE NID table:' "$CFGLOG" | grep -F 'generated (every module)' > /dev/null
+          if grep -F 'HLE NID table:' "$CFGLOG" | grep -F 'recompiled/ppu_hle_nids.cpp'; then
+            echo 'FATAL: configure log still points at the staged ppu_hle_nids.cpp'; exit 1
+          fi
+          grep -E 'Building CXX object .*MyGameRecomp\.dir/ppu_hle_nids\.cpp\.o' "$BUILDOUT" | tee -a "$PROOF"
+          if grep -E 'Building CXX object .*recompiled/ppu_hle_nids\.cpp\.o' "$BUILDOUT"; then
+            echo 'FATAL: build compiled the staged recompiled/ppu_hle_nids.cpp.o'; exit 1
+          fi
+          grep -F 'Generating the HLE NID -> handler table' "$BUILDOUT" | tail -1 | tee -a "$PROOF" || true
+          OBJCOUNT="$(find "$BUILD/CMakeFiles/MyGameRecomp.dir" -name 'ppu_hle_nids.cpp.o' -print | wc -l | tr -d ' ')"
+          echo "ppu_hle_nids_object_count=$OBJCOUNT" | tee -a "$PROOF"
+          test "$OBJCOUNT" = "1"
+          OBJ="$(find "$BUILD/CMakeFiles/MyGameRecomp.dir" -name 'ppu_hle_nids.cpp.o' -print | head -n 1)"
+          test -s "$OBJ"
+          echo "object=$OBJ" | tee -a "$PROOF"
+          shasum -a 256 "$TBL" | tee -a "$PROOF"
+          python3 - "$TBL" "$OBJ" "$EXE" <<'PY' | tee -a "$PROOF"
+          #!/usr/bin/env python3
+          """Read-only proof that the build used the freshly generated HLE NID table.
+
+          Usage: python3 verify_hle_nids.py <generated ppu_hle_nids.cpp> <ppu_hle_nids.cpp.o> <MyGameRecomp>
+          Exit 0 only when all of these hold:
+            * the generated table has exactly 1264 ps3_hle_register(...) calls, and the
+              expected W3273 cellResc + W3287 cellSpursJq NIDs map to their handlers;
+            * the arm64 Mach-O object of that table has relocations to those handler
+              symbols and to _ps3_hle_register, and the w0 value loaded right before the
+              _ps3_hle_register branch in the same block is the expected NID;
+            * the final linked Mach-O has symbols for the new handlers and
+              _ppu_hle_register_all.
+          No external tools; only the Python standard library.
+          """
+          import hashlib
+          import os
+          import re
+          import struct
+          import sys
+
+          EXPECTED_COUNT = 1264
+          EXPECTED = [
+              (0x01220224, "cellRescGcmSurface2RescSrc"),
+              (0xD1CA0503, "cellRescVideoOutResolutionId2RescBufferMode"),
+              (0x0D3C22CE, "cellRescSetWaitFlip"),
+              (0xE70F874E, "cellSpursJobQueueAttributeSetGrabParameters"),
+              (0x1686957E, "cellSpursJobQueueAttributeSetMaxSizeJobDescriptor"),
+              (0x0F03F712, "cellSpursJobQueueAttributeSetSubmitWithEntryLock"),
+              (0x0582338A, "cellSpursJobQueueAttributeSetDoBusyWaiting"),
+              (0xFF03CC79, "cellSpursJobQueueAttributeSetIsHaltOnError"),
+              (0x742CEC0D, "cellSpursJobQueueAttributeSetIsJobTypeMemoryCheck"),
+              (0xF244E799, "_cellSpursCreateJobQueue"),
+              (0x3D1294FC, "cellSpursJobQueuePortInitialize"),
+              (0x26FA81B4, "cellSpursJobQueuePortFinalize"),
+              (0x90C88F84, "cellSpursJobQueuePortGetJobQueue"),
+              (0x01BBF2E0, "cellSpursJobQueueGetSpurs"),
+              (0x4E1A17A6, "_cellSpursJobQueuePortPushBody"),
+              (0x8C97A96C, "cellSpursShutdownJobQueue"),
+              (0x8CE4CFFA, "cellSpursJoinJobQueue"),
+          ]
+          REG_RE = re.compile(
+              r'ps3_hle_register\(\s*0x([0-9A-Fa-f]+)u\s*,\s*"([^"]+)"\s*,\s*\(void\*\)\s*(\w+)\s*\);'
+          )
+
+
+          def parse_macho(data):
+              magic = struct.unpack_from("<I", data, 0)[0]
+              assert magic == 0xFEEDFACF, "not a 64-bit Mach-O: %#x" % magic
+              cputype, cpusub, filetype, ncmds, sizeofcmds, flags, _ = struct.unpack_from("<IIIIIII", data, 4)
+              out = {"cputype": cputype, "filetype": filetype, "ncmds": ncmds, "sections": [], "symtab": None}
+              off = 32
+              for _ in range(ncmds):
+                  cmd, cmdsize = struct.unpack_from("<II", data, off)
+                  if cmd == 0x19:  # LC_SEGMENT_64
+                      segname = data[off + 8:off + 24].split(b"\0")[0].decode("ascii", "replace")
+                      nsects = struct.unpack_from("<I", data, off + 64)[0]
+                      so = off + 72
+                      for _s in range(nsects):
+                          sectname = data[so:so + 16].split(b"\0")[0].decode("ascii", "replace")
+                          seg2 = data[so + 16:so + 32].split(b"\0")[0].decode("ascii", "replace")
+                          addr, size = struct.unpack_from("<QQ", data, so + 32)
+                          offset, align, reloff, nreloc = struct.unpack_from("<IIII", data, so + 48)
+                          out["sections"].append({"seg": seg2, "sect": sectname, "addr": addr, "size": size,
+                                                  "offset": offset, "reloff": reloff, "nreloc": nreloc})
+                          so += 80
+                  elif cmd == 0x2:  # LC_SYMTAB
+                      out["symtab"] = struct.unpack_from("<IIII", data, off + 8)
+                  off += cmdsize
+              return out
+
+
+          def parse_symbols(data, symtab):
+              symoff, nsyms, stroff, strsize = symtab
+              names = []
+              for i in range(nsyms):
+                  strx, ntype, nsect, ndesc, nval = struct.unpack_from("<IBBHQ", data, symoff + i * 16)
+                  if strx >= strsize:
+                      names.append("")
+                      continue
+                  end = data.find(b"\0", stroff + strx)
+                  if end < 0:
+                      end = stroff + strsize
+                  names.append(data[stroff + strx:end].decode("utf-8", "replace"))
+              return names
+
+
+          def decode_w0(text, text_addr, start, end):
+              """Decode movz/movk w0 immediates in [start, end] (instruction addresses)."""
+              val = None
+              for a in range(start, end + 1, 4):
+                  if a < text_addr or a + 4 > text_addr + len(text):
+                      continue
+                  ins = struct.unpack_from("<I", text, a - text_addr)[0]
+                  if (ins & 0xFF800000) == 0x52800000 and (ins & 0x1F) == 0 and ((ins >> 21) & 3) == 0:
+                      val = (ins >> 5) & 0xFFFF          # movz w0, #imm16
+                  elif (ins & 0xFF800000) == 0x72800000 and (ins & 0x1F) == 0 and ((ins >> 21) & 3) == 1:
+                      val = ((val or 0) & 0xFFFF) | (((ins >> 5) & 0xFFFF) << 16)  # movk w0, #imm16, lsl 16
+              return val
+
+
+          def main():
+              table_path, obj_path, exe_path = sys.argv[1:4]
+              t = open(table_path, "rb").read()
+              print("NID_TABLE path=%s bytes=%d sha256=%s" % (table_path, len(t), hashlib.sha256(t).hexdigest()))
+              text = t.decode("utf-8", "replace")
+              entries = REG_RE.findall(text)
+              print("NID_TABLE_ENTRIES=%d" % len(entries))
+              assert len(entries) == EXPECTED_COUNT, "expected %d ps3_hle_register calls, found %d" % (EXPECTED_COUNT, len(entries))
+              print("NID_TABLE_UNIQUE_NIDS=%d" % len({e[0].upper() for e in entries}))
+              assert len({e[0].upper() for e in entries}) == EXPECTED_COUNT, "duplicate NIDs in generated table"
+              by_nid = {int(e[0], 16): e for e in entries}
+              for nid, handler in EXPECTED:
+                  e = by_nid.get(nid)
+                  assert e is not None, "NID %#010x missing from generated table" % nid
+                  assert e[1] == handler and e[2] == handler, "unexpected handler for %#010x: %r" % (nid, e)
+                  print('NID_ENTRY 0x%08X %s -> ps3_hle_register(0x%08Xu, "%s", (void*)%s);' % (nid, handler, nid, e[1], e[2]))
+              print("NID_TABLE_OK")
+
+              o = open(obj_path, "rb").read()
+              mo = parse_macho(o)
+              print("OBJ path=%s bytes=%d filetype=%d cputype=%#x ncmds=%d" % (obj_path, len(o), mo["filetype"], mo["cputype"], mo["ncmds"]))
+              assert mo["filetype"] == 1, "object file expected (MH_OBJECT), got filetype %d" % mo["filetype"]
+              assert (mo["cputype"] & 0xFFFFFF) == 0xC, "object is not arm64"
+              assert mo["symtab"], "object has no LC_SYMTAB"
+              symnames = parse_symbols(o, mo["symtab"])
+              assert "_ppu_hle_register_all" in symnames, "object lacks _ppu_hle_register_all"
+              name_to_idx = {}
+              for i, n in enumerate(symnames):
+                  name_to_idx.setdefault(n, []).append(i)
+              # A symbol may appear more than once in a Mach-O symtab; accept any index.
+              want = ["_" + h for _, h in EXPECTED] + ["_ps3_hle_register"]
+              for w in want:
+                  assert w in name_to_idx, "object symbol %s missing" % w
+
+              text_sec = next((s for s in mo["sections"] if s["sect"] == "__text"), None)
+              assert text_sec is not None, "object has no __text section"
+              tsec = text_sec
+              relocs = []
+              for i in range(tsec["nreloc"]):
+                  raddr, rinfo = struct.unpack_from("<iI", o, tsec["reloff"] + i * 8)
+                  if raddr & 0x80000000:
+                      continue  # scattered; not used by arm64 clang output here
+                  symnum = rinfo & 0xFFFFFF
+                  pcrel = (rinfo >> 24) & 1
+                  length = (rinfo >> 25) & 3
+                  extern = (rinfo >> 27) & 1
+                  rtype = (rinfo >> 28) & 0xF
+                  if extern and symnum < len(symnames):
+                      relocs.append((raddr, symnames[symnum], rtype, pcrel))
+              regs = sorted(a for a, n, _t, _p in relocs if n == "_ps3_hle_register")
+              assert len(regs) >= EXPECTED_COUNT, "too few _ps3_hle_register branch relocations: %d" % len(regs)
+
+              tbytes = o[tsec["offset"]:tsec["offset"] + tsec["size"]]
+              for nid, handler in EXPECTED:
+                  hname = "_" + handler
+                  hrel = sorted(a for a, n, _t, _p in relocs if n == hname)
+                  assert hrel, "no relocation to handler %s" % hname
+                  ok = None
+                  for a in hrel:
+                      nxts = [x for x in regs if x > a]
+                      if not nxts:
+                          continue
+                      bl = min(nxts)
+                      val = decode_w0(tbytes, tsec["addr"], a, bl)
+                      if val == nid:
+                          ok = (a, bl)
+                          break
+                  assert ok, "no %s relocation block loads w0=%#010x before _ps3_hle_register" % (hname, nid)
+                  print("OBJ_REF relocation_to_%s@0x%X bl_ps3_hle_register@0x%X w0=0x%08X NID_MATCH" % (handler, ok[0], ok[1], nid))
+              print("OBJ_REFS_OK")
+
+              e = open(exe_path, "rb").read()
+              me = parse_macho(e)
+              print("EXE path=%s bytes=%d filetype=%d cputype=%#x" % (exe_path, len(e), me["filetype"], me["cputype"]))
+              assert me["filetype"] == 2, "final binary is not MH_EXECUTE"
+              assert me["symtab"], "final binary has no symbol table"
+              esym = set(parse_symbols(e, me["symtab"]))
+              for w in ["_ppu_hle_register_all"] + ["_" + h for _, h in EXPECTED]:
+                  assert w in esym, "final binary symbol %s missing" % w
+                  print("EXE_SYMBOL %s present" % w)
+              print("EXE_SYMBOLS_OK")
+              print("HLE_NID_PROOF_OK")
+
+
+          if __name__ == "__main__":
+              main()
+          PY
+          echo "nm final symbols:" | tee -a "$PROOF"
+          xcrun nm -gU "$EXE" | grep -E ' (_cellRescGcmSurface2RescSrc|_cellRescVideoOutResolutionId2RescBufferMode|_cellRescSetWaitFlip|_ppu_hle_register_all)$' | tee -a "$PROOF"
+          {
+            echo
+            echo "### HLE NID table proof (generated in build dir)"
+            echo '```text'
+            cat "$PROOF"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "HLE_NIDS_STEP_OK"
+
+      - name: Validate real app and package unsigned IPA
+        if: steps.precheck.outputs.build_ready == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP="$RUNNER_TEMP/build-ios/MyGameRecomp.app"
+          test -d "$APP"
+          ls -l "$APP"
+          file "$APP/MyGameRecomp"
+          lipo -archs "$APP/MyGameRecomp"
+          xcrun vtool -show-build "$APP/MyGameRecomp" || true
+          plutil -p "$APP/Info.plist"
+          python3 - "$APP" <<'PY'
+          import os
+          import plistlib
+          import subprocess
+          import sys
+
+          app = sys.argv[1]
+          exe = os.path.join(app, "MyGameRecomp")
+          info = plistlib.load(open(os.path.join(app, "Info.plist"), "rb"))
+          archs = subprocess.check_output(["lipo", "-archs", exe], text=True).strip()
+          print("lipo_archs:", archs)
+          assert archs == "arm64", archs
+          text = subprocess.check_output(["xcrun", "otool", "-l", exe], text=True)
+          lines = [line.strip() for line in text.splitlines()]
+          bv = {}
+          for i, line in enumerate(lines):
+              if line == "cmd LC_BUILD_VERSION":
+                  for nxt in lines[i + 1:i + 8]:
+                      parts = nxt.split()
+                      if len(parts) == 2 and parts[0] in ("platform", "minos", "sdk"):
+                          bv[parts[0]] = parts[1]
+                  break
+          print("LC_BUILD_VERSION:", bv)
+          assert bv.get("platform") in ("2", "IOS", "PLATFORM_IOS"), bv
+          assert bv.get("minos", "").startswith("17.0"), bv
+          print("CFBundleIdentifier:", info.get("CFBundleIdentifier"))
+          print("CFBundleShortVersionString:", info.get("CFBundleShortVersionString"))
+          print("CFBundleVersion:", info.get("CFBundleVersion"))
+          print("MinimumOSVersion:", info.get("MinimumOSVersion"))
+          assert info.get("CFBundleIdentifier") == "com.mizukico.ogmdps3", info.get("CFBundleIdentifier")
+          assert info.get("CFBundleExecutable") == "MyGameRecomp", info.get("CFBundleExecutable")
+          assert info.get("CFBundleShortVersionString") == "0.1.0"
+          assert info.get("CFBundleVersion") == "24"
+          assert info.get("MinimumOSVersion") == "17.0"
+          assert not os.path.exists(os.path.join(app, "_CodeSignature"))
+          assert not os.path.exists(os.path.join(app, "embedded.mobileprovision"))
+          forbidden = []
+          for root, dirs, files in os.walk(app):
+              for name in files:
+                  low = name.lower()
+                  if low.endswith((".elf", ".psarc", ".pkg", ".self", ".sprx", ".prx", ".sfo")):
+                      forbidden.append(os.path.join(root, name))
+          print("forbidden_game_files:", forbidden)
+          assert not forbidden
+          print("VALIDATION_OK")
+          PY
+          echo "--- codesign info (informational) ---"
+          codesign -dv --verbose=2 "$APP" 2>&1 || true
+          IPA="$RUNNER_TEMP/OGMD-PS3-iOS-0.1.0-b24-unsigned.ipa"
+          ICON="$GITHUB_WORKSPACE/ps3/inputs/ICON0.PNG"
+          test -f "$ICON"
+          sh ps3/app/ogmd_ios/ios/tools/make_ipa.sh "$APP" "$IPA" 24 "$ICON"
+          test -f "$IPA"
+          unzip -l "$IPA"
+          unzip -l "$IPA" | grep -q 'Payload/MyGameRecomp.app/MyGameRecomp'
+          unzip -l "$IPA" | grep -q 'Payload/MyGameRecomp.app/Info.plist'
+          for ICONFILE in AppIcon60x60@2x.png AppIcon60x60@3x.png 'AppIcon76x76@2x~ipad.png' AppIcon76x76~ipad.png; do
+            unzip -l "$IPA" | grep -q "Payload/MyGameRecomp.app/$ICONFILE" || { echo "missing icon $ICONFILE"; exit 1; }
+          done
+          if unzip -l "$IPA" | grep -qE '_CodeSignature|embedded.mobileprovision'; then
+            echo "unexpected signing content in IPA"
+            exit 1
+          fi
+          python3 - "$IPA" <<'PY'
+          import plistlib
+          import sys
+          import zipfile
+
+          z = zipfile.ZipFile(sys.argv[1])
+          info = plistlib.loads(z.read("Payload/MyGameRecomp.app/Info.plist"))
+          print("IPA Info.plist:", info.get("CFBundleIdentifier"), info.get("CFBundleShortVersionString"), info.get("CFBundleVersion"), info.get("MinimumOSVersion"))
+          assert info.get("CFBundleIdentifier") == "com.mizukico.ogmdps3"
+          assert info.get("CFBundleShortVersionString") == "0.1.0"
+          assert info.get("CFBundleVersion") == "24", info.get("CFBundleVersion")
+          for icon in ("AppIcon60x60@2x.png", "AppIcon60x60@3x.png", "AppIcon76x76@2x~ipad.png", "AppIcon76x76~ipad.png"):
+              name = "Payload/MyGameRecomp.app/" + icon
+              print("icon:", icon, z.getinfo(name).file_size, "bytes")
+          print("IPA_CONTENTS_VALIDATION_OK")
+          PY
+          echo "ipa_bytes=$(wc -c < "$IPA" | tr -d ' ')"
+          echo "ipa_sha256=$(shasum -a 256 "$IPA" | awk '{print $1}')"
+
+      - name: Upload IPA and NID proof to private release only
+        if: steps.precheck.outputs.build_ready == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.OGMD_INPUT_TOKEN }}
+          TARGET_REPO: mizukico/ogmd-ios-build
+        run: |
+          set -euo pipefail
+          IPA="$RUNNER_TEMP/OGMD-PS3-iOS-0.1.0-b24-unsigned.ipa"
+          test -s "$IPA"
+          test -s "$RUNNER_TEMP/hle_nids_proof.txt"
+          test -s "$RUNNER_TEMP/build-ios/ppu_hle_nids.cpp"
+          TAG="ogmd-ps3-ios-b24-public-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          shasum -a 256 "$IPA" | awk '{print $1"  OGMD-PS3-iOS-0.1.0-b24-unsigned.ipa"}' > "$RUNNER_TEMP/OGMD-PS3-iOS-0.1.0-b24-unsigned.ipa.sha256"
+          gh release create "$TAG" -R "$TARGET_REPO" \
+            --title "OGMD PS3 iOS b24 unsigned IPA (public run ${GITHUB_RUN_ID})" \
+            --notes "Private: unsigned PS3 iOS b24 IPA and generated HLE NID proof. Built from private commit 80e09db3503248d23abb5d06510dd8fa1c67df08 on public carrier run ${GITHUB_RUN_ID}/${GITHUB_RUN_ATTEMPT}. Do not redistribute." \
+            "$IPA" "$RUNNER_TEMP/OGMD-PS3-iOS-0.1.0-b24-unsigned.ipa.sha256" \
+            "$RUNNER_TEMP/hle_nids_proof.txt" "$RUNNER_TEMP/build-ios/ppu_hle_nids.cpp"
+          echo "PRIVATE_RELEASE_TAG=$TAG" >> "$GITHUB_ENV"
+
+      - name: Summary
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "## ps3-ios-ipa"
+            echo "- ref: \`${{ github.ref }}\`"
+            echo "- carrier commit: \`${{ github.sha }}\`"
+            echo "- private source commit: \`80e09db3503248d23abb5d06510dd8fa1c67df08\`"
+            echo "- job status: \`${{ job.status }}\`"
+            echo "- build_ready: \`${{ steps.precheck.outputs.build_ready }}\`"
+            if [ "${{ steps.precheck.outputs.build_ready }}" != "true" ]; then
+              echo "- **DRY-CHECK ONLY — NO IPA WAS BUILT.** Waiting for ps3/patches/*.patch (v0.21 iOS toolkit patch)."
+            else
+              echo "- real OGMD iOS app build on xcode-27; bundle com.mizukico.ogmdps3 / OGMD PS3 / 0.1.0 / build 24 / iOS 17.0; icons from private ps3/inputs/ICON0.PNG"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
