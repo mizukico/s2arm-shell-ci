@@ -23,7 +23,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  PS3RECOMP_SHA: 12cba1abde54b07a7415eb254620b341b3b24d46
+  PS3RECOMP_SHA: 1ab3ba6e12d0ff866d29e761cee088128c384ecb
   PS3_PRIVATE_REPO: mizukico/ogmd-ios-build
   PS3_PRIVATE_SHA: 80e09db3503248d23abb5d06510dd8fa1c67df08
 
